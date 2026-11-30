@@ -15,22 +15,51 @@ import (
 	"api-students/middleware"
 )
 
+// Dependencies adalah seluruh dependensi yang dibutuhkan Register.
+// Dipusatkan di struct agar menambah service tidak berarti menambah
+// argumen Register satu per satu.
+type Dependencies struct {
+	Pool           *pgxpool.Pool
+	JWT            *helper.JWTManager
+	StudentService *service.StudentService
+	AuthService    *service.AuthService
+}
+
 // Register memetakan URL ke method pada service.
-func Register(app *fiber.App, pool *pgxpool.Pool, studentService *service.StudentService) {
+func Register(app *fiber.App, deps Dependencies) {
 	app.Get("/", func(c *fiber.Ctx) error {
 		return c.SendString("Hello, World!")
 	})
 
 	api := app.Group("/api/v1")
-	api.Get("/health", healthCheck(pool))
 
-	students := api.Group("/students", middleware.RequireJSON)
-	students.Get("/", studentService.List)
-	students.Get("/:id", studentService.Get)
-	students.Post("/", studentService.Create)
-	students.Put("/:id", studentService.Replace)
-	students.Patch("/:id", studentService.Patch)
-	students.Delete("/:id", studentService.Delete)
+	// --- publik ---
+	api.Get("/health", healthCheck(deps.Pool))
+
+	// --- autentikasi (publik, kecuali /me) ---
+	// RequireJSON dipasang agar POST /auth/* hanya menerima body JSON;
+	// GET /auth/me tak bermasalah (method dengan body saja dicek).
+	auth := api.Group("/auth", middleware.RequireJSON)
+	auth.Post("/register", deps.AuthService.Register)
+	auth.Post("/login", middleware.LoginRateLimiter(), deps.AuthService.Login)
+	auth.Post("/refresh", deps.AuthService.Refresh)
+	auth.Post("/logout", deps.AuthService.Logout)
+	// /me wajib memakai access token — middleware.RequireAuth
+	// memeriksa JWT dan menyimpan identitas di Locals.
+	auth.Get("/me", middleware.RequireAuth(deps.JWT), deps.AuthService.Me)
+
+	// --- wajib login (tugas mandiri modul 5) ---
+	// RequireAuth SEBELUM handler agar request tanpa token mendapat
+	// 401 (bukan 415 dari RequireJSON, karena RequireJSON hanya
+	// mengecek method dengan body).
+	students := api.Group("/students",
+		middleware.RequireAuth(deps.JWT), middleware.RequireJSON)
+	students.Get("/", deps.StudentService.List)
+	students.Get("/:id", deps.StudentService.Get)
+	students.Post("/", deps.StudentService.Create)
+	students.Put("/:id", deps.StudentService.Replace)
+	students.Patch("/:id", deps.StudentService.Patch)
+	students.Delete("/:id", deps.StudentService.Delete)
 }
 
 // healthCheck melaporkan kondisi layanan beserta databasenya.

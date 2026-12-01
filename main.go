@@ -63,6 +63,7 @@ func main() {
 		userRepository, tokenRepository, jwtManager,
 		time.Duration(config.GetEnvInt("JWT_REFRESH_TTL_DAYS", 7))*24*time.Hour,
 	)
+	adminService := service.NewAdminService(userRepository)
 
 	// 5. Aplikasi
 	app := config.NewApp(logger, route.Dependencies{
@@ -70,6 +71,7 @@ func main() {
 		JWT:            jwtManager,
 		StudentService: studentService,
 		AuthService:    authService,
+		AdminService:   adminService,
 	})
 	port := config.GetEnv("APP_PORT", "8081")
 

@@ -39,3 +39,15 @@ type AuthUser struct {
 	Username string `json:"username"`
 	Role     string `json:"role"`
 }
+
+// UpdateRoleRequest: bentuk masukan untuk PUT /admin/users/:id/role.
+// Field Role adalah satu-satunya yang dipakai; tag json mengunci nama
+// kuncinya agar typo klien ("rolee" mis.) terdeteksi sebagai 400.
+type UpdateRoleRequest struct {
+	Role string `json:"role"`
+}
+
+// SetActiveRequest: bentuk masukan untuk PUT /admin/users/:id/active.
+type SetActiveRequest struct {
+	IsActive *bool `json:"isActive"`
+}

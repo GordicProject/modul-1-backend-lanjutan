@@ -23,6 +23,7 @@ type Dependencies struct {
 	JWT            *helper.JWTManager
 	StudentService *service.StudentService
 	AuthService    *service.AuthService
+	AdminService   *service.AdminService
 }
 
 // Register memetakan URL ke method pada service.
@@ -60,6 +61,20 @@ func Register(app *fiber.App, deps Dependencies) {
 	students.Put("/:id", deps.StudentService.Replace)
 	students.Patch("/:id", deps.StudentService.Patch)
 	students.Delete("/:id", deps.StudentService.Delete)
+
+	// --- modul 6: authorization (role-based) ---
+	// Urutan middleware penting: RequireAuth TERLEBIH DULU
+	// (verifikasi JWT, isi Locals), kemudian RequireRole ("admin").
+	// Tanpa RequireAuth di depan, helper.CurrentUser di RequireRole
+	// akan mengembalikan ok=false dan semua request menjadi 401
+	// yang tidak informatif.
+	admin := api.Group("/admin",
+		middleware.RequireAuth(deps.JWT),
+		middleware.RequireRole("admin"),
+		middleware.RequireJSON)
+	admin.Get("/users", deps.AdminService.ListUsers)
+	admin.Put("/users/:id/role", deps.AdminService.UpdateRole)
+	admin.Put("/users/:id/active", deps.AdminService.SetActive)
 }
 
 // healthCheck melaporkan kondisi layanan beserta databasenya.

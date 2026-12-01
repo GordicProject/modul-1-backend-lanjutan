@@ -102,3 +102,18 @@ func isValidEmail(email string) bool {
 	_, err := mail.ParseAddress(email)
 	return err == nil
 }
+
+// ValidateChangePassword memeriksa aturan untuk mengganti password.
+// OldPassword wajib (harus cocok dengan hash di DB — dicek pemanggil
+// lewat helper.VerifyPassword); NewPassword wajib dan harus lolos
+// aturan kekuatan yang sama dengan register.
+func ValidateChangePassword(req model.ChangePasswordRequest) map[string]string {
+	errs := map[string]string{}
+	if req.OldPassword == "" {
+		errs["old_password"] = "wajib diisi"
+	}
+	if msg := checkPasswordStrength(req.NewPassword); msg != "" {
+		errs["new_password"] = msg
+	}
+	return errs
+}

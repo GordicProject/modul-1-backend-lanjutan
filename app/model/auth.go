@@ -51,3 +51,11 @@ type UpdateRoleRequest struct {
 type SetActiveRequest struct {
 	IsActive *bool `json:"isActive"`
 }
+
+// ChangePasswordRequest: bentuk masukan untuk POST /auth/change-password.
+// OldPassword diperiksa terhadap hash di database; NewPassword wajib
+// memenuhi aturan kekuatan yang sama dengan register.
+type ChangePasswordRequest struct {
+	OldPassword string `json:"old_password"`
+	NewPassword string `json:"new_password"`
+}

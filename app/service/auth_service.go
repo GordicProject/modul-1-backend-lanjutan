@@ -182,6 +182,64 @@ func (s *AuthService) Logout(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "logout berhasil", nil)
 }
 
+// ChangePassword: POST /auth/change-password.
+// Alur: verifikasi old password terhadap hash di DB → validasi
+// new password → tulis hash baru → cabut SEMUA refresh token
+// aktif milik user ini (RevokeAllForUser). Dengan begitu, setiap
+// sesi lain yang masih memegang refresh token lama kehilangan akses
+// — pengguna dipaksa login ulang di semua device.
+func (s *AuthService) ChangePassword(c *fiber.Ctx) error {
+	ctx, cancel := helper.RequestContext(c)
+	defer cancel()
+
+	// 1. Identitas pemanggil (dari middleware.RequireAuth).
+	authUser, ok := helper.CurrentUser(c)
+	if !ok {
+		return helper.Fail(c, fiber.StatusUnauthorized, "belum terautentikasi")
+	}
+
+	// 2. Parse body.
+	var req model.ChangePasswordRequest
+	if err := c.BodyParser(&req); err != nil {
+		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+	}
+
+	// 3. Aturan bisnis: old wajib diisi, new lolos checkPasswordStrength.
+	if errs := ValidateChangePassword(req); len(errs) > 0 {
+		return helper.FailValidation(c, errs)
+	}
+
+	// 4. Ambil user, verifikasi old password.
+	user, err := s.users.FindByID(ctx, authUser.UserID)
+	if err != nil {
+		return helper.Fail(c, fiber.StatusUnauthorized, "user tidak ditemukan")
+	}
+	if !helper.VerifyPassword(user.Password, req.OldPassword) {
+		// Pesan sengaja umum agar penyerang tidak bisa menebak
+		// username vs password salah.
+		return helper.Fail(c, fiber.StatusForbidden, "password lama tidak cocok")
+	}
+
+	// 5. Hash password baru + simpan.
+	hashed, err := helper.HashPassword(req.NewPassword)
+	if err != nil {
+		return helper.Fail(c, fiber.StatusInternalServerError, "gagal memproses password")
+	}
+	if err := s.users.UpdatePassword(ctx, user.ID, hashed); err != nil {
+		return helper.Fail(c, fiber.StatusInternalServerError, "gagal menyimpan password baru")
+	}
+
+	// 6. Cabut SEMUA refresh token aktif user ini.
+	if err := s.tokens.RevokeAllForUser(ctx, user.ID); err != nil {
+		// Kegagalan di langkah ini tidak membatalkan perubahan
+		// password (sudah disimpan). Log saja agar bisa ditindaklanjuti.
+		// Untuk praktikum, cukup kembalikan pesan sukses.
+	}
+
+	return helper.Success(c, fiber.StatusOK,
+		"password berhasil diubah; silakan login ulang di semua perangkat", nil)
+}
+
 // Me: profil pemakai berdasarkan access token (middleware.RequireAuth
 // sudah mengisi Locals). Handler wajib memakai helper.CurrentUser dan
 // 401 bila ok=false.

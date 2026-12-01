@@ -32,6 +32,10 @@ type UserRepository interface {
 	UpdateRole(ctx context.Context, id int, role string) (model.User, error)
 	// SetActive menyalin/menonaktifkan akun satu user.
 	SetActive(ctx context.Context, id int, active bool) (model.User, error)
+	// UpdatePassword mengganti hash password satu user.
+	// Pemanggil sudah menyimpan hash bcrypt, bukan plain text.
+	// Mengembalikan ErrNotFound bila id tidak ada.
+	UpdatePassword(ctx context.Context, id int, hash string) error
 }
 
 // userPostgresRepository adalah implementasi PostgreSQL.
@@ -161,4 +165,23 @@ func (r *userPostgresRepository) SetActive(
 		return model.User{}, terjemahkanUser(err)
 	}
 	return u, nil
+}
+
+// UpdatePassword: tulis hash bcrypt baru. Pemanggil (service)
+// sudah mem-hash lewat helper.HashPassword, jadi repository
+// tidak tahu format hash apa pun — ia hanya menyimpan string.
+func (r *userPostgresRepository) UpdatePassword(
+	ctx context.Context, id int, hash string,
+) error {
+	tag, err := r.pool.Exec(ctx,
+		"UPDATE users SET password = $1 WHERE id = $2",
+		hash, id,
+	)
+	if err != nil {
+		return fmt.Errorf("mengubah password: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

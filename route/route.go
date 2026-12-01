@@ -48,6 +48,11 @@ func Register(app *fiber.App, deps Dependencies) {
 	// /me wajib memakai access token — middleware.RequireAuth
 	// memeriksa JWT dan menyimpan identitas di Locals.
 	auth.Get("/me", middleware.RequireAuth(deps.JWT), deps.AuthService.Me)
+	// /change-password juga wajib token (perlu tahu siapa yang login).
+	// Setelah perubahan, semua refresh token dicabut (lihat
+	// AuthService.ChangePassword).
+	auth.Post("/change-password",
+		middleware.RequireAuth(deps.JWT), deps.AuthService.ChangePassword)
 
 	// --- wajib login (tugas mandiri modul 5) ---
 	// RequireAuth SEBELUM handler agar request tanpa token mendapat

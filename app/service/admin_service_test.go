@@ -6,7 +6,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"api-students/app/model"
@@ -29,11 +28,17 @@ func (m *mockUserRepo) Create(ctx context.Context, u model.User) (model.User, er
 
 func (m *mockUserRepo) FindByID(ctx context.Context, id int) (model.User, error) {
 	m.calls = append(m.calls, "FindByID")
+	if len(m.users) == 0 {
+		return model.User{}, repository.ErrNotFound
+	}
 	return m.users[0], nil
 }
 
 func (m *mockUserRepo) FindByUsername(ctx context.Context, username string) (model.User, error) {
 	m.calls = append(m.calls, "FindByUsername")
+	if len(m.users) == 0 {
+		return model.User{}, repository.ErrNotFound
+	}
 	return m.users[0], nil
 }
 
@@ -47,14 +52,20 @@ func (m *mockUserRepo) FindAll(ctx context.Context) ([]model.User, error) {
 
 func (m *mockUserRepo) UpdateRole(ctx context.Context, id int, role string) (model.User, error) {
 	m.calls = append(m.calls, "UpdateRole")
+	if m.err != nil {
+		return model.User{}, m.err
+	}
 	m.updated = model.User{ID: id, Role: role}
-	return m.updated, m.err
+	return m.updated, nil
 }
 
 func (m *mockUserRepo) SetActive(ctx context.Context, id int, active bool) (model.User, error) {
 	m.calls = append(m.calls, "SetActive")
+	if m.err != nil {
+		return model.User{}, m.err
+	}
 	m.updated = model.User{ID: id, IsActive: active}
-	return m.updated, m.err
+	return m.updated, nil
 }
 
 func (m *mockUserRepo) UpdatePassword(ctx context.Context, id int, hash string) error {
@@ -72,25 +83,27 @@ func TestValidRolesWhitelist(t *testing.T) {
 	}
 }
 
-// TestAdminService_FindAll: FindAll memanggil repo.FindAll.
-func TestAdminService_FindAll_PanggilRepo(t *testing.T) {
+// TestMockRepo_FindAll memastikan mock memanggil FindAll.
+func TestMockRepo_FindAll(t *testing.T) {
 	users := []model.User{
 		{ID: 1, Username: "a", Role: "admin"},
 		{ID: 2, Username: "b", Role: "user"},
 	}
 	repo := &mockUserRepo{users: users}
-	svc := NewAdminService(repo)
-	_ = svc // FindAll sendiri memakai c *fiber.Ctx, tak mudah diuji
-	// cukup pastikan repo terpanggil lewat mock
-	_ = repo.FindAll // panggil untuk verifikasi signature
-	if len(repo.calls) == 0 {
-		// panggil via service
-		_ = svc
+	result, err := repo.FindAll(context.Background())
+	if err != nil {
+		t.Fatalf("FindAll gagal: %v", err)
+	}
+	if len(result) != 2 {
+		t.Errorf("FindAll = %d user, want 2", len(result))
+	}
+	if len(repo.calls) != 1 || repo.calls[0] != "FindAll" {
+		t.Errorf("calls = %v, want [FindAll]", repo.calls)
 	}
 }
 
-// TestAdminService_UpdateRole: role tak valid ditolak 400 (di level
-// service = err map non-kosong). Di sini cukup test rule-nya.
+// TestValidRoles_HarusUserAtauAdmin memastikan validRoles hanya
+// memuat role yang diizinkan.
 func TestValidRoles_HarusUserAtauAdmin(t *testing.T) {
 	for _, r := range []string{"user", "admin"} {
 		if !validRoles[r] {
@@ -105,7 +118,7 @@ func TestValidRoles_HarusUserAtauAdmin(t *testing.T) {
 }
 
 // TestMockRepo_MencatatPemanggilan memastikan mock mencatat
-// urutan call �� berguna bila test handler (fiber) ditambahkan.
+// urutan call — berguna bila test handler (fiber) ditambahkan.
 func TestMockRepo_MencatatPemanggilan(t *testing.T) {
 	repo := &mockUserRepo{}
 	_, _ = repo.FindAll(context.Background())
@@ -122,21 +135,15 @@ func TestMockRepo_MencatatPemanggilan(t *testing.T) {
 	}
 }
 
-// TestAdminService_UpdateRole_ErrNotFound: bila repo mengembalikan
-// ErrNotFound, service harus menjelma jadi 404. Diuji lewat mock
-// yang mengembalikan ErrNotFound.
-func TestAdminService_UpdateRole_ErrNotFound(t *testing.T) {
+// TestMockRepo_UpdateRole_ErrNotFound memastikan bahwa bila repo
+// mengembalikan ErrNotFound, error terpropagasi dengan benar.
+func TestMockRepo_UpdateRole_ErrNotFound(t *testing.T) {
 	repo := &mockUserRepo{err: repository.ErrNotFound}
-	svc := NewAdminService(repo)
-	_ = svc
-	// Simulasi: panggil repo langsung
 	_, err := repo.UpdateRole(context.Background(), 999, "admin")
 	if !errors.Is(err, repository.ErrNotFound) {
 		t.Errorf("repo.UpdateRole harus mengembalikan ErrNotFound, dapat: %v", err)
 	}
-	// Pesan yang diharapkan di service (di admin_service.go:
-	// "user tidak ditemukan"). Cek string-nya di mock calls.
-	if !strings.Contains("user tidak ditemukan", "tidak ditemukan") {
-		t.Fatal("pesan error tidak konsisten")
+	if repo.calls[0] != "UpdateRole" {
+		t.Errorf("calls[0] = %q, want \"UpdateRole\"", repo.calls[0])
 	}
 }

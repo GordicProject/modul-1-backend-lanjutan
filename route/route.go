@@ -24,6 +24,7 @@ type Dependencies struct {
 	StudentService *service.StudentService
 	AuthService    *service.AuthService
 	AdminService   *service.AdminService
+	CourseService  *service.CourseService
 }
 
 // Register memetakan URL ke method pada service.
@@ -67,6 +68,33 @@ func Register(app *fiber.App, deps Dependencies) {
 	students.Put("/:id", deps.StudentService.Replace)
 	students.Patch("/:id", deps.StudentService.Patch)
 	students.Delete("/:id", deps.StudentService.Delete)
+
+	// --- modul 9: kelas dan KRS (transactions & concurrency) ---
+	// "/mine" didaftarkan SEBELUM "/:id". Fiber mencocokkan sesuai
+	// urutan pendaftaran; bila dibalik, "mine" dianggap sebagai :id.
+	courses := api.Group("/courses",
+		middleware.RequireJSON,
+		middleware.RequireAuth(deps.JWT))
+	courses.Get("/", deps.CourseService.List)
+	courses.Get("/mine", deps.CourseService.Mine)
+	courses.Get("/:id", deps.CourseService.Get)
+	courses.Post("/:id/enroll", deps.CourseService.Enroll)
+	courses.Delete("/:id/enroll", deps.CourseService.Drop)
+
+	enrollments := api.Group("/enrollments",
+		middleware.RequireJSON,
+		middleware.RequireAuth(deps.JWT))
+	enrollments.Post("/swap", deps.CourseService.Swap)
+
+	// Ubah kuota: admin (repo ini memakai role-based auth, bukan tabel
+	// permission seperti contoh modul — endpoint modul yang dilindungi
+	// permission course:manage dipasang di balik RequireRole("admin")).
+	// PATCH /courses/:id terpisah dari grup di atas agar RequireRole
+	// hanya dipasang di sini, tanpa memengaruhi endpoint lain.
+	courses.Patch("/:id",
+		middleware.RequireAuth(deps.JWT),
+		middleware.RequireRole("admin"),
+		deps.CourseService.UpdateQuota)
 
 	// --- modul 6: authorization (role-based) ---
 	// Urutan middleware penting: RequireAuth TERLEBIH DULU

@@ -94,6 +94,13 @@ func ServiceUnavailable(message string) *AppError {
 	}
 }
 
+// NewError dipakai bila sebuah kegagalan butuh kode yang lebih spesifik
+// daripada kode umum — misalnya COURSE_FULL alih-alih CONFLICT.
+// Message boleh berubah; code adalah bagian kontrak API dan tidak boleh.
+func NewError(status int, code, message string) *AppError {
+	return &AppError{Status: status, Code: code, Message: message}
+}
+
 // Internal sengaja memakai pesan yang seragam dan tidak informatif.
 // Detail teknisnya disimpan pada cause dan hanya muncul di log, karena
 // pesan error database sering membocorkan nama tabel dan struktur query.

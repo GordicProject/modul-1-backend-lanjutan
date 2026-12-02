@@ -65,6 +65,12 @@ func main() {
 	)
 	adminService := service.NewAdminService(userRepository)
 
+	// Modul 9: kelas & KRS. Repository menerima DBTX (di sini pool);
+	// TxManager adalah satu-satunya tempat transaction dibuka.
+	courseRepository := repository.NewCourseRepository(pool)
+	txManager := repository.NewTxManager(pool)
+	courseService := service.NewCourseService(courseRepository, txManager)
+
 	// 5. Aplikasi
 	app := config.NewApp(logger, route.Dependencies{
 		Pool:           pool,
@@ -72,6 +78,7 @@ func main() {
 		StudentService: studentService,
 		AuthService:    authService,
 		AdminService:   adminService,
+		CourseService:  courseService,
 	})
 	port := config.GetEnv("APP_PORT", "8081")
 

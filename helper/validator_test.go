@@ -3,7 +3,11 @@
 // fiber.Ctx.
 package helper
 
-import "testing"
+import (
+	"testing"
+
+	"api-students/app/model"
+)
 
 // TestPasswordStrength memeriksa aturan kekuatan password:
 // panjang minimal, harus ada huruf dan angka, dan tidak termasuk
@@ -38,6 +42,54 @@ func TestPasswordStrength(t *testing.T) {
 			if got := passwordStrength(tt.password); got != tt.want {
 				t.Errorf("passwordStrength(%q) = %q, want %q",
 					tt.password, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestStrongPasswordTag menguji perilaku tag strongpassword pada
+// RegisterRequest melalui jalur nyata ValidateStruct (bug tertanam #7:
+// `!= ""` membuat password kuat ditolak dan password lemah lolos).
+//
+// Setelah perbaikan (`== ""`):
+//   - password kuat  -> tidak dilaporkan (valid, lolos)
+//   - password lemah -> dilaporkan dengan pesan yang sesuai
+func TestStrongPasswordTag(t *testing.T) {
+	tests := []struct {
+		name        string
+		password    string
+		wantReport  bool
+		wantMessage string
+	}{
+		{"kuat lolos", "rahasia123", false, ""},
+		{"terlalu pendek", "ab1", true, "minimal 8 karakter"},
+		{"tanpa angka", "abcdefghi", true, "harus memuat huruf dan angka"},
+		{"terlalu umum", "password123", true, "password terlalu umum"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := model.RegisterRequest{
+				Username: "pengguna01",
+				Email:    "p@unair.ac.id",
+				Password: tt.password,
+			}
+			errs := ValidateStruct(req)
+			if !tt.wantReport && errs != nil {
+				t.Fatalf("password %q seharusnya lolos, malah ditolak: %v",
+					tt.password, errs)
+			}
+			if tt.wantReport {
+				if errs == nil {
+					t.Fatalf("password %q seharusnya ditolak, malah lolos",
+						tt.password)
+				}
+				if got := errs["password"]; got != tt.wantMessage {
+					t.Errorf("pesan password = %q, want %q",
+						got, tt.wantMessage)
+				}
+				if got := errs["password"]; got == "" {
+					t.Errorf("pesan validasi tidak boleh string kosong (C.8 #3)")
+				}
 			}
 		})
 	}

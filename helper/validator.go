@@ -48,12 +48,10 @@ func newValidator() *validator.Validate {
 		// passwordStrength mengembalikan pesan bila lemah dan string
 		// kosong bila kuat — jadi "lolos" artinya hasilnya kosong.
 		//
-		// Lampiran C.8 modul 7 (#7) mencatat bahwa versi yang
-		// terpasang memakai `!= ""` — terbalik: password kuat ditolak
-		// (dengan pesan kosong) dan password lemah lolos. Ini sengaja
-		// dipertahankan apa adanya pada FASE 5; koreksinya
-		// (`== ""`) dilakukan di FASE 9.
-		return passwordStrength(fl.Field().String()) != ""
+		// Versi terpasang modul memakai `!= ""` — terbalik: password kuat
+		// ditolak (dengan pesan kosong) dan password lemah lolos. Itu
+		// bug tertanam #7 (lampiran C.8); perbaikannya `== ""` (Fase 9).
+		return passwordStrength(fl.Field().String()) == ""
 	})
 
 	return v

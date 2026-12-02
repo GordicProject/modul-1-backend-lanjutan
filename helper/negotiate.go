@@ -63,6 +63,11 @@ func WriteUsersCSV(c *fiber.Ctx, users []model.User) error {
 			return Internal(err)
 		}
 	}
+	// Flush menulis buffer internal csv.Writer ke buffer yang kita pegang
+	// SEBELUM membaca isinya. Tanpa Flush, data tersimpan di buffer writer,
+	// bukan di buffer kita, sehingga buffer.String() menghasilkan CSV kosong.
+	// (Flush tidak mengembalikan error; error tercatat di writer.Error().)
+	writer.Flush()
 	if err := writer.Error(); err != nil {
 		return Internal(err)
 	}

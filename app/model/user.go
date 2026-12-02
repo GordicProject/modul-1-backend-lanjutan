@@ -2,6 +2,21 @@ package model
 
 import "time"
 
+// Cursor adalah penanda posisi pada keyset pagination.
+type Cursor struct {
+	CreatedAt time.Time
+	ID        int
+}
+
+// CursorQuery merangkum parameter query untuk pagination berbasis
+// cursor.
+type CursorQuery struct {
+	Search   string
+	IsActive *bool
+	After    *Cursor
+	Limit    int
+}
+
 // CursorMeta adalah metadata paginasi untuk endpoint berbasis cursor.
 // Tidak memuat Total/TotalPages: keduanya tak dapat disediakan tanpa
 // COUNT(*) atas seluruh tabel — persis biaya yang dihindari pagination

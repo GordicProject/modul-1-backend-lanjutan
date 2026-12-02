@@ -47,6 +47,49 @@ func (s *AdminService) ListUsers(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "daftar user berhasil diambil", users)
 }
 
+// ListUsersCursor: GET /admin/users/cursor — daftar user dengan
+// keyset pagination + content negotiation JSON/CSV.
+func (s *AdminService) ListUsersCursor(c *fiber.Ctx) error {
+	ctx, cancel := helper.RequestContext(c)
+	defer cancel()
+
+	// Format dipilih SEBELUM query dijalankan. Bila client meminta
+	// format yang tidak dapat kita hasilkan, tidak ada gunanya membebani
+	// database untuk hasil yang akan dibuang.
+	format, err := helper.Negotiate(c, helper.FormatJSON, helper.FormatCSV)
+	if err != nil {
+		return err
+	}
+
+	q, err := helper.ParseCursorQuery(c)
+	if err != nil {
+		return err
+	}
+
+	rows, err := s.users.FindAfterCursor(ctx, q)
+	if err != nil {
+		return helper.Internal(err)
+	}
+
+	// Baris tambahan hasil limit+1 dipotong di sini. Ia hanya penanda
+	// bahwa masih ada halaman berikutnya, bukan bagian dari halaman ini.
+	hasMore := len(rows) > q.Limit
+	if hasMore {
+		rows = rows[:q.Limit]
+	}
+
+	if format == helper.FormatCSV {
+		return helper.WriteUsersCSV(c, rows)
+	}
+
+	meta := &model.CursorMeta{Limit: q.Limit, HasMore: hasMore}
+	if hasMore && len(rows) > 0 {
+		last := rows[len(rows)-1]
+		meta.NextCursor = helper.EncodeCursor(last.CreatedAt, last.ID)
+	}
+	return helper.SuccessCursor(c, "daftar user berhasil diambil", rows, meta)
+}
+
 // UpdateRole: PUT /admin/users/:id/role — ubah role satu user.
 // Aturan: role harus 'user' atau 'admin'; admin TIDAK boleh
 // mengubah role dirinya sendiri (mencegah admin menurunkan

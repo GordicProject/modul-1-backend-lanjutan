@@ -78,6 +78,7 @@ func Register(app *fiber.App, deps Dependencies) {
 		middleware.RequireRole("admin"),
 		middleware.RequireJSON)
 	admin.Get("/users", deps.AdminService.ListUsers)
+	admin.Get("/users/cursor", deps.AdminService.ListUsersCursor)
 	admin.Put("/users/:id/role", deps.AdminService.UpdateRole)
 	admin.Put("/users/:id/active", deps.AdminService.SetActive)
 }

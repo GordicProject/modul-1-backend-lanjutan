@@ -43,6 +43,48 @@ func (s *StudentService) List(c *fiber.Ctx) error {
 	})
 }
 
+// ListCursor: GET /students/cursor — daftar student dengan keyset
+// pagination + content negotiation JSON/CSV.
+//
+// Baris limit+1 yang berlebih dipotong di sini; meta next_cursor
+// hanya diisi bila masih ada halaman berikutnya. Format CSV tidak
+// membawa meta (cursor tersirat di baris terakhir).
+func (s *StudentService) ListCursor(c *fiber.Ctx) error {
+	ctx, cancel := helper.RequestContext(c)
+	defer cancel()
+
+	format, err := helper.Negotiate(c, helper.FormatJSON, helper.FormatCSV)
+	if err != nil {
+		return err
+	}
+
+	q, err := helper.ParseCursorQuery(c)
+	if err != nil {
+		return err
+	}
+
+	rows, err := s.repo.FindAfterCursor(ctx, q)
+	if err != nil {
+		return helper.Internal(err)
+	}
+
+	hasMore := len(rows) > q.Limit
+	if hasMore {
+		rows = rows[:q.Limit]
+	}
+
+	if format == helper.FormatCSV {
+		return helper.WriteStudentsCSV(c, rows)
+	}
+
+	meta := &model.CursorMeta{Limit: q.Limit, HasMore: hasMore}
+	if hasMore && len(rows) > 0 {
+		last := rows[len(rows)-1]
+		meta.NextCursor = helper.EncodeCursor(last.CreatedAt, last.ID)
+	}
+	return helper.SuccessCursor(c, "daftar student berhasil diambil", rows, meta)
+}
+
 func (s *StudentService) Get(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()

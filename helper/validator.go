@@ -44,6 +44,22 @@ func newValidator() *validator.Validate {
 		}
 		return true
 	})
+	// nimformat: aturan domain untuk NIM (D.2 tugas mandiri).
+	// NIM UNAIR berupa angka; kita minta semua karakter digit dan
+	// panjang masuk akal (8–14). Aturan ini TIDAK dapat digabung ke
+	// tag bawaan validator karena memuat beberapa kondisi sekaligus.
+	_ = v.RegisterValidation("nimformat", func(fl validator.FieldLevel) bool {
+		v := fl.Field().String()
+		if len(v) < 8 || len(v) > 14 {
+			return false
+		}
+		for _, r := range v {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return true
+	})
 	_ = v.RegisterValidation("strongpassword", func(fl validator.FieldLevel) bool {
 		// passwordStrength mengembalikan pesan bila lemah dan string
 		// kosong bila kuat — jadi "lolos" artinya hasilnya kosong.
@@ -149,6 +165,8 @@ func messageFor(fe validator.FieldError) string {
 		return "tidak boleh mengandung spasi"
 	case "username":
 		return "hanya boleh huruf, angka, titik, dan garis bawah"
+	case "nimformat":
+		return "NIM harus 8-14 digit angka"
 	case "strongpassword":
 		// Type assertion memakai bentuk DUA nilai, bukan satu. Bentuk
 		// satu nilai akan panic bila suatu saat tag ini terpasang pada

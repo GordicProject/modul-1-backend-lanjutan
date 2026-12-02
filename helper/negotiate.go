@@ -38,6 +38,36 @@ func Negotiate(c *fiber.Ctx, offered ...string) (string, error) {
 	return chosen, nil
 }
 
+// WriteStudentsCSV menuliskan daftar student sebagai CSV.
+func WriteStudentsCSV(c *fiber.Ctx, students []model.Student) error {
+	c.Set(fiber.HeaderContentType, FormatCSV+"; charset=utf-8")
+	c.Set(fiber.HeaderContentDisposition, `attachment; filename="students.csv"`)
+
+	var buffer strings.Builder
+	writer := csv.NewWriter(&buffer)
+
+	header := []string{"id", "nim", "name", "grade", "is_active", "created_at"}
+	if err := writer.Write(header); err != nil {
+		return Internal(err)
+	}
+	for _, s := range students {
+		row := []string{
+			strconv.Itoa(s.ID), s.NIM, s.Name,
+			strconv.FormatFloat(s.Grade, 'f', -1, 64),
+			strconv.FormatBool(s.IsActive),
+			s.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+		}
+		if err := writer.Write(row); err != nil {
+			return Internal(err)
+		}
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return Internal(err)
+	}
+	return c.SendString(buffer.String())
+}
+
 // WriteUsersCSV menuliskan daftar user sebagai CSV.
 //
 // Header Content-Disposition membuat browser menawarkan unduhan alih-alih

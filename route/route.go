@@ -61,6 +61,7 @@ func Register(app *fiber.App, deps Dependencies) {
 	students := api.Group("/students",
 		middleware.RequireAuth(deps.JWT), middleware.RequireJSON)
 	students.Get("/", deps.StudentService.List)
+	students.Get("/cursor", deps.StudentService.ListCursor)
 	students.Get("/:id", deps.StudentService.Get)
 	students.Post("/", deps.StudentService.Create)
 	students.Put("/:id", deps.StudentService.Replace)

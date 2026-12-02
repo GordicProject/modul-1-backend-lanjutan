@@ -28,11 +28,11 @@ func TestValidateCreateViaHelper(t *testing.T) {
 		req  model.CreateStudentRequest
 		want []string // field yang diharapkan bermasalah
 	}{
-		{"semua valid", model.CreateStudentRequest{NIM: "001", Name: "Alice", Grade: 90}, nil},
+		{"semua valid", model.CreateStudentRequest{NIM: "120201001234", Name: "Alice", Grade: 90}, nil},
 		{"nim kosong", model.CreateStudentRequest{NIM: "  ", Name: "Alice"}, []string{"nim"}},
-		{"name kosong", model.CreateStudentRequest{NIM: "001", Name: ""}, []string{"name"}},
-		{"grade > 100", model.CreateStudentRequest{NIM: "001", Name: "A", Grade: 150}, []string{"grade"}},
-		{"grade < 0", model.CreateStudentRequest{NIM: "001", Name: "A", Grade: -5}, []string{"grade"}},
+		{"name kosong", model.CreateStudentRequest{NIM: "120201001234", Name: ""}, []string{"name"}},
+		{"grade > 100", model.CreateStudentRequest{NIM: "120201001234", Name: "A", Grade: 150}, []string{"grade"}},
+		{"grade < 0", model.CreateStudentRequest{NIM: "120201001234", Name: "A", Grade: -5}, []string{"grade"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

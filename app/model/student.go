@@ -24,7 +24,7 @@ type Student struct {
 // menambah satu field tanpa aturannya menjadi kelalaian yang langsung
 // terlihat oleh compiler (field tanpa tag diabaikan oleh validator).
 type CreateStudentRequest struct {
-	NIM      string  `json:"nim" validate:"required,nospace,max=16"`
+	NIM      string  `json:"nim" validate:"required,nospace,nimformat,max=16"`
 	Name     string  `json:"name" validate:"required,nospace,min=3,max=100"`
 	Grade    float64 `json:"grade" validate:"min=0,max=100"`
 	IsActive *bool   `json:"isActive"`
@@ -32,7 +32,7 @@ type CreateStudentRequest struct {
 
 // ReplaceStudentRequest adalah bentuk masukan untuk PUT (ganti penuh).
 type ReplaceStudentRequest struct {
-	NIM      string  `json:"nim" validate:"required,nospace,max=16"`
+	NIM      string  `json:"nim" validate:"required,nospace,nimformat,max=16"`
 	Name     string  `json:"name" validate:"required,nospace,min=3,max=100"`
 	Grade    float64 `json:"grade" validate:"min=0,max=100"`
 	IsActive bool    `json:"isActive"`
@@ -43,7 +43,7 @@ type ReplaceStudentRequest struct {
 // tidak ikut diubah. omitnil dipilih karena ia menyatakan maksud yang
 // sebenarnya: lewati aturan tag berikutnya hanya bila nil.
 type PatchStudentRequest struct {
-	NIM      *string  `json:"nim,omitempty" validate:"omitnil,nospace,max=16"`
+	NIM      *string  `json:"nim,omitempty" validate:"omitnil,nospace,nimformat,max=16"`
 	Name     *string  `json:"name,omitempty" validate:"omitnil,nospace,min=3,max=100"`
 	Grade    *float64 `json:"grade,omitempty" validate:"omitnil,min=0,max=100"`
 	IsActive *bool    `json:"isActive,omitempty"`

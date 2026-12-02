@@ -5,15 +5,19 @@ package model
 // assignment). Seseorang yang menambah "role":"admin" di request akan
 // diabaikan; register selalu menyimpan role "user".
 type RegisterRequest struct {
-	Username string `json:"username"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Username string `json:"username" validate:"required,min=3,max=30,username"`
+	Email    string `json:"email" validate:"required,email,max=120"`
+	Password string `json:"password" validate:"required,max=72,strongpassword"`
 }
 
 // LoginRequest: bentuk masukan untuk POST /auth/login.
+// Aturan di sini HANYA kelengkapan (wajib diisi), BUKAN kekuatan
+// password. Password lemah tetap boleh dipakai login — aturan
+// kekuatan hanya diberlakukan saat register, agar akun lama yang
+// memakai password lemah tetap bisa masuk.
 type LoginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username string `json:"username" validate:"required,max=30"`
+	Password string `json:"password" validate:"required"`
 }
 
 // RefreshRequest: bentuk masukan untuk POST /auth/refresh dan /auth/logout.
@@ -54,8 +58,9 @@ type SetActiveRequest struct {
 
 // ChangePasswordRequest: bentuk masukan untuk POST /auth/change-password.
 // OldPassword diperiksa terhadap hash di database; NewPassword wajib
-// memenuhi aturan kekuatan yang sama dengan register.
+// memenuhi aturan kekuatan yang sama dengan register (tag
+// strongpassword di atas).
 type ChangePasswordRequest struct {
-	OldPassword string `json:"old_password"`
-	NewPassword string `json:"new_password"`
+	OldPassword string `json:"old_password" validate:"required"`
+	NewPassword string `json:"new_password" validate:"required,max=72,strongpassword"`
 }

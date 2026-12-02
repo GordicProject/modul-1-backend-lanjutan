@@ -33,7 +33,7 @@ func (s *StudentService) List(c *fiber.Ctx) error {
 	q := helper.ParseListQuery(c)
 	students, total, err := s.repo.FindAll(ctx, q)
 	if err != nil {
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal mengambil data student")
+		return helper.Internal(err)
 	}
 	return helper.SuccessList(c, "daftar student berhasil diambil", students, &model.Meta{
 		Page:       q.Page,
@@ -49,11 +49,11 @@ func (s *StudentService) Get(c *fiber.Ctx) error {
 
 	id, valid := helper.ParamID(c)
 	if !valid {
-		return helper.Fail(c, fiber.StatusBadRequest, "id harus berupa angka positif")
+		return helper.BadRequest("id harus berupa angka positif")
 	}
 	st, err := s.repo.FindByID(ctx, id)
 	if err != nil {
-		return translateError(c, err, "gagal mengambil data student")
+		return translateError(err)
 	}
 	return helper.Success(c, fiber.StatusOK, "student ditemukan", st)
 }
@@ -64,14 +64,15 @@ func (s *StudentService) Create(c *fiber.Ctx) error {
 
 	var req model.CreateStudentRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
 	req.NIM = strings.TrimSpace(req.NIM)
 	req.Name = strings.TrimSpace(req.Name)
 
-	// Business rules-nya dipanggil, bukan ditulis ulang di sini.
-	if errs := ValidateCreate(req); len(errs) > 0 {
-		return helper.FailValidation(c, errs)
+	// Validasi deklaratif: aturan sudah tertulis sebagai tag pada
+	// model.CreateStudentRequest; di sini tinggal memapikannya.
+	if errs := helper.ValidateStruct(req); errs != nil {
+		return helper.Validation(errs)
 	}
 
 	// Nilai bawaan: grade 0, isActive false bila tak dikirim.
@@ -86,7 +87,7 @@ func (s *StudentService) Create(c *fiber.Ctx) error {
 		IsActive: isActive,
 	})
 	if err != nil {
-		return translateError(c, err, "gagal menyimpan student")
+		return translateError(err)
 	}
 	return helper.Created(c, "student berhasil dibuat", created,
 		"/api/v1/students/"+strconv.Itoa(created.ID))
@@ -98,16 +99,17 @@ func (s *StudentService) Replace(c *fiber.Ctx) error {
 
 	id, valid := helper.ParamID(c)
 	if !valid {
-		return helper.Fail(c, fiber.StatusBadRequest, "id harus berupa angka positif")
+		return helper.BadRequest("id harus berupa angka positif")
 	}
 	var req model.ReplaceStudentRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
 	req.NIM = strings.TrimSpace(req.NIM)
 	req.Name = strings.TrimSpace(req.Name)
-	if errs := ValidateReplace(req); len(errs) > 0 {
-		return helper.FailValidation(c, errs)
+	// Validasi deklaratif (tag pada model.ReplaceStudentRequest).
+	if errs := helper.ValidateStruct(req); errs != nil {
+		return helper.Validation(errs)
 	}
 	updated, err := s.repo.Update(ctx, model.Student{
 		ID:       id,
@@ -117,7 +119,7 @@ func (s *StudentService) Replace(c *fiber.Ctx) error {
 		IsActive: req.IsActive,
 	})
 	if err != nil {
-		return translateError(c, err, "gagal memperbarui student")
+		return translateError(err)
 	}
 	return helper.Success(c, fiber.StatusOK, "student berhasil diganti seluruhnya", updated)
 }
@@ -128,29 +130,31 @@ func (s *StudentService) Patch(c *fiber.Ctx) error {
 
 	id, valid := helper.ParamID(c)
 	if !valid {
-		return helper.Fail(c, fiber.StatusBadRequest, "id harus berupa angka positif")
+		return helper.BadRequest("id harus berupa angka positif")
 	}
 	var req model.PatchStudentRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
 	if IsEmptyPatch(req) {
-		return helper.Fail(c, fiber.StatusBadRequest, "tidak ada field yang diubah")
+		return helper.BadRequest("tidak ada field yang diubah")
 	}
-	current, err := s.repo.FindByID(ctx, id)
-	if err != nil {
-		return translateError(c, err, "gagal mengambil data student")
+	// Validasi deklaratif (tag pada model.PatchStudentRequest).
+	if errs := helper.ValidateStruct(req); errs != nil {
+		return helper.Validation(errs)
 	}
-	// Terapkan business rules PATCH pada data yang sudah ada.
-	_, errs := ApplyPatch(current, req)
-	if len(errs) > 0 {
-		return helper.FailValidation(c, errs)
+	// Business rules PATCH: hapus field yang tidak dikirim.
+	// Penggabungan field non-nil ke data lama terjadi di
+	// repository.UpdatePartial (satu UPDATE ... SET, tanpa SELECT
+	// tambahan), jadi di sini tidak ada entity yang perlu dirakit.
+	if _, err := s.repo.FindByID(ctx, id); err != nil {
+		return translateError(err)
 	}
 	// Field yang dikirim diteruskan ke repository; field tak dikirim
 	// memakai nilai current yang sudah ada.
 	result, err := s.repo.UpdatePartial(ctx, id, req)
 	if err != nil {
-		return translateError(c, err, "gagal memperbarui student")
+		return translateError(err)
 	}
 	return helper.Success(c, fiber.StatusOK, "student berhasil diperbarui sebagian", result)
 }
@@ -161,23 +165,24 @@ func (s *StudentService) Delete(c *fiber.Ctx) error {
 
 	id, valid := helper.ParamID(c)
 	if !valid {
-		return helper.Fail(c, fiber.StatusBadRequest, "id harus berupa angka positif")
+		return helper.BadRequest("id harus berupa angka positif")
 	}
 	if err := s.repo.Delete(ctx, id); err != nil {
-		return translateError(c, err, "gagal menghapus student")
+		return translateError(err)
 	}
 	return helper.NoContent(c)
 }
 
-// translateError memetakan error milik repository menjadi status HTTP.
-// Ini peran "presenter": memilih status & pesan keluaran.
-func translateError(c *fiber.Ctx, err error, generalMessage string) error {
+// translateError memetakan error milik repository menjadi *AppError.
+// Fail closed: error tak dikenal diterjemahkan sebagai
+// helper.Internal(err) sehingga tidak pernah menjadi sukses/200.
+func translateError(err error) error {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
-		return helper.Fail(c, fiber.StatusNotFound, "student tidak ditemukan")
+		return helper.NotFound("student tidak ditemukan")
 	case errors.Is(err, repository.ErrDuplicate):
-		return helper.Fail(c, fiber.StatusConflict, "nim sudah terdaftar")
+		return helper.Conflict("nim sudah terdaftar")
 	default:
-		return helper.Fail(c, fiber.StatusInternalServerError, generalMessage)
+		return helper.Internal(err)
 	}
 }

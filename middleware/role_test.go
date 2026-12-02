@@ -5,6 +5,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -14,6 +15,44 @@ import (
 	"api-students/app/model"
 	"api-students/helper"
 )
+
+// newTestApp membuat instance fiber dengan ErrorHandler terpusat.
+//
+// Sejak modul 7, handler & middleware MENGGEMBALIKAN error dan hanya
+// satu ErrorHandler yang mengubahnya jadi respons. Tanpa Error handler
+// yang benar, setiap error yang dikembalikan menjadi 500 (default
+// fiber). Karena itu setiap app fiber pada test ini harus memakai
+// newTestApp() agar status code 4xx (401/403/404) benar-benar muncul.
+//
+// Dipakai di setiap testRequireRole agar tidak perlu mengubah setiap
+// test yang sudah ada.
+func newTestApp() *fiber.App {
+	app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
+	return app
+}
+
+// testErrorHandler adalah ErrorHandler terpusat untuk app fiber di test
+// ini. Mengambil status & kode dari *helper.AppError yang dikembalikan
+// oleh middleware. Tanpa handler ini, setiap error yang dikembalikan
+// middleware menjadi 500 — status code yang diharapkan test (401/403)
+// tidak akan pernah muncul.
+func testErrorHandler(c *fiber.Ctx, err error) error {
+	var appErr *helper.AppError
+	if errors.As(err, &appErr) {
+		return c.Status(appErr.Status).JSON(map[string]any{
+			"success":    false,
+			"code":       appErr.Code,
+			"message":    appErr.Message,
+			"request_id": helper.RequestID(c),
+		})
+	}
+	return c.Status(fiber.StatusInternalServerError).JSON(map[string]any{
+		"success":    false,
+		"code":       "INTERNAL_ERROR",
+		"message":    "terjadi kesalahan pada server",
+		"request_id": helper.RequestID(c),
+	})
+}
 
 // setupJWTAndTokens menyiapkan JWT manager + dua token akses:
 // token #1 memakai role parameter pertama (userA), token #2
@@ -66,7 +105,7 @@ func TestRequireRole_PasangBarengRequireAuth(t *testing.T) {
 	regUser := model.AuthUser{UserID: 2, Username: "siti", Role: "user"}
 	jwt, tokenAdmin, tokenReg := setupJWTAndTokens(t, adminUser, regUser)
 
-	app := fiber.New()
+	app := newTestApp()
 	admin := app.Group("/admin", RequireAuth(jwt), RequireRole("admin"))
 	admin.Get("/users", func(c *fiber.Ctx) error {
 		return c.SendString("terlindungi")
@@ -93,17 +132,13 @@ func TestRequireRole_PasangBarengRequireAuth(t *testing.T) {
 }
 
 // TestRequireRole_BanyakRole: middleware menerima lebih dari satu role
-// dan membolehkan bila salah satu cocok. Parameter pertama dari
-// setupJWTAndTokens selalu menghasilkan token dengan role
-// "user/admin" (satu), parameter kedua dengan role "user/admin"
-// (dua). Di sini kita pakai superuser di posisi kedua karena
-// "superadmin" ada di daftar yang diizinkan.
+// dan membolehkan bila salah satu cocok.
 func TestRequireRole_BanyakRole(t *testing.T) {
 	superuser := model.AuthUser{UserID: 3, Username: "super", Role: "superadmin"}
 	anon := model.AuthUser{UserID: 4, Username: "anon", Role: "anon"}
 	jwt, tokenSuper, _ := setupJWTAndTokens(t, superuser, anon)
 
-	app := fiber.New()
+	app := newTestApp()
 	grp := app.Group("/panel", RequireAuth(jwt), RequireRole("admin", "superadmin"))
 	grp.Get("/", func(c *fiber.Ctx) error {
 		return c.SendString("panel")
@@ -130,7 +165,7 @@ func TestRequireRole_BanyakRole(t *testing.T) {
 // di depan. helper.CurrentUser akan ok=false karena Locals tak
 // terisi — middleware menjawab 401, bukan 403.
 func TestRequireRole_SalahRakit(t *testing.T) {
-	app := fiber.New()
+	app := newTestApp()
 	grp := app.Group("/broken", RequireRole("admin"))
 	grp.Get("/", func(c *fiber.Ctx) error {
 		return c.SendString("broken")

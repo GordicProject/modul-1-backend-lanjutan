@@ -2,6 +2,27 @@ package model
 
 import "time"
 
+// CursorMeta adalah metadata paginasi untuk endpoint berbasis cursor.
+// Tidak memuat Total/TotalPages: keduanya tak dapat disediakan tanpa
+// COUNT(*) atas seluruh tabel — persis biaya yang dihindari pagination
+// berbasis cursor.
+type CursorMeta struct {
+	Limit      int    `json:"limit"`
+	NextCursor string `json:"next_cursor,omitempty"`
+	HasMore    bool   `json:"has_more"`
+}
+
+// ErrorResponse adalah bentuk kegagalan yang seragam, dikirim oleh
+// ErrorHandler terpusat. code dan request_id ditargetkan mesin;
+// message dan fields ditargetkan manusia.
+type ErrorResponse struct {
+	Success   bool              `json:"success"`
+	Code      string            `json:"code"`
+	Message   string            `json:"message"`
+	Fields    map[string]string `json:"fields,omitempty"`
+	RequestID string            `json:"request_id,omitempty"`
+}
+
 // User adalah entitas pemakai aplikasi. Password disimpan dalam bentuk
 // hash bcrypt dan TIDAK PERNAH keluar sebagai JSON (tag json:"-").
 // Role disiapkan sekarang (dipakai pada modul authorization berikutnya);

@@ -26,7 +26,7 @@ func RequireAuth(jwtManager *helper.JWTManager) fiber.Handler {
 			// WWW-Authenticate adalah header baku yang menyertai 401
 			// — memberitahu client bahwa Bearer diperlukan.
 			c.Set("WWW-Authenticate", `Bearer realm="api"`)
-			return helper.Fail(c, fiber.StatusUnauthorized,
+			return helper.Unauthorized(
 				"header Authorization tidak ada atau salah bentuk")
 		}
 
@@ -38,9 +38,9 @@ func RequireAuth(jwtManager *helper.JWTManager) fiber.Handler {
 			// memakai token (bukan login): client perlu tahu kapan
 			// harus memanggil /auth/refresh vs login ulang.
 			if errors.Is(err, helper.ErrExpiredToken) {
-				return helper.Fail(c, fiber.StatusUnauthorized, "access token kedaluwarsa")
+				return helper.Unauthorized("access token kedaluwarsa")
 			}
-			return helper.Fail(c, fiber.StatusUnauthorized, "access token tidak valid")
+			return helper.Unauthorized("access token tidak valid")
 		}
 
 		c.Locals(helper.LocalsAuthUser, authUser)
@@ -79,7 +79,7 @@ func LoginRateLimiter() fiber.Handler {
 		},
 		LimitReached: func(c *fiber.Ctx) error {
 			c.Set("Retry-After", "60")
-			return helper.Fail(c, fiber.StatusTooManyRequests,
+			return helper.TooManyRequests(
 				"terlalu banyak percobaan login, coba lagi dalam satu menit")
 		},
 	})

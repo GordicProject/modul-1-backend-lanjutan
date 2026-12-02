@@ -51,20 +51,22 @@ func (s *AuthService) Register(c *fiber.Ctx) error {
 
 	var req model.RegisterRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
 	req.Username = strings.TrimSpace(req.Username)
 	req.Email = strings.TrimSpace(req.Email)
 
-	if errs := ValidateRegister(req); len(errs) > 0 {
-		return helper.FailValidation(c, errs)
+	// Validasi deklaratif: aturan sudah tertulis sebagai tag pada
+	// model.RegisterRequest; di sini tinggal memapikannya.
+	if errs := helper.ValidateStruct(req); errs != nil {
+		return helper.Validation(errs)
 	}
 
 	// Password DI-HASH sebelum menyentuh database; nilai asli tidak
 	// pernah disimpan, di-log, atau dikirim balik.
 	hashed, err := helper.HashPassword(req.Password)
 	if err != nil {
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal memproses password")
+		return helper.Internal(err)
 	}
 
 	// Role selalu "user", tidak pernah dari request (mass assignment
@@ -79,9 +81,9 @@ func (s *AuthService) Register(c *fiber.Ctx) error {
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrDuplicate) {
-			return helper.Fail(c, fiber.StatusConflict, "username atau email sudah dipakai")
+			return helper.Conflict("username atau email sudah dipakai")
 		}
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal mendaftarkan user")
+		return helper.Internal(err)
 	}
 
 	return helper.Created(c, "pendaftaran berhasil", created,
@@ -98,10 +100,12 @@ func (s *AuthService) Login(c *fiber.Ctx) error {
 
 	var req model.LoginRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
-	if errs := ValidateLogin(req); len(errs) > 0 {
-		return helper.FailValidation(c, errs)
+	// Validasi deklaratif: aturan sudah tertulis sebagai tag pada
+	// model.LoginRequest; di sini tinggal memapikannya.
+	if errs := helper.ValidateStruct(req); errs != nil {
+		return helper.Validation(errs)
 	}
 
 	user, err := s.users.FindByUsername(ctx, strings.TrimSpace(req.Username))
@@ -110,18 +114,18 @@ func (s *AuthService) Login(c *fiber.Ctx) error {
 		// dengan cost yang sama agar durasi tanggap mirip dengan
 		// kasus password salah. Pesan pun identik.
 		helper.VerifyDummyPassword(req.Password)
-		return helper.Fail(c, fiber.StatusUnauthorized, "username atau password salah")
+		return helper.Unauthorized("username atau password salah")
 	}
 	if !helper.VerifyPassword(user.Password, req.Password) {
-		return helper.Fail(c, fiber.StatusUnauthorized, "username atau password salah")
+		return helper.Unauthorized("username atau password salah")
 	}
 	if !user.IsActive {
-		return helper.Fail(c, fiber.StatusForbidden, "akun dinonaktifkan")
+		return helper.Forbidden("akun dinonaktifkan")
 	}
 
 	pair, err := s.issueTokenPair(ctx, user)
 	if err != nil {
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal membuat token")
+		return helper.Internal(err)
 	}
 	return helper.Success(c, fiber.StatusOK, "login berhasil", pair)
 }
@@ -135,32 +139,32 @@ func (s *AuthService) Refresh(c *fiber.Ctx) error {
 
 	var req model.RefreshRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
 	if strings.TrimSpace(req.RefreshToken) == "" {
-		return helper.Fail(c, fiber.StatusBadRequest, "refresh_token wajib diisi")
+		return helper.BadRequest("refresh_token wajib diisi")
 	}
 
 	hash := helper.SHA256Hex(req.RefreshToken)
 	stored, err := s.tokens.FindActive(ctx, hash)
 	if err != nil {
-		return helper.Fail(c, fiber.StatusUnauthorized,
+		return helper.Unauthorized(
 			"refresh token tidak valid atau sudah kedaluwarsa")
 	}
 
 	user, err := s.users.FindByID(ctx, stored.UserID)
 	if err != nil || !user.IsActive {
-		return helper.Fail(c, fiber.StatusUnauthorized, "akun tidak dapat dipakai")
+		return helper.Unauthorized("akun tidak dapat dipakai")
 	}
 
 	// ROTASI: token lama langsung dicabut; bila dipakai lagi, ditolak.
 	if err := s.tokens.Revoke(ctx, hash); err != nil {
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal mencabut refresh token")
+		return helper.Internal(err)
 	}
 
 	pair, err := s.issueTokenPair(ctx, user)
 	if err != nil {
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal membuat token")
+		return helper.Internal(err)
 	}
 	return helper.Success(c, fiber.StatusOK, "token berhasil diperbarui", pair)
 }
@@ -174,7 +178,7 @@ func (s *AuthService) Logout(c *fiber.Ctx) error {
 
 	var req model.RefreshRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
 	if strings.TrimSpace(req.RefreshToken) != "" {
 		_ = s.tokens.Revoke(ctx, helper.SHA256Hex(req.RefreshToken))
@@ -195,41 +199,42 @@ func (s *AuthService) ChangePassword(c *fiber.Ctx) error {
 	// 1. Identitas pemanggil (dari middleware.RequireAuth).
 	authUser, ok := helper.CurrentUser(c)
 	if !ok {
-		return helper.Fail(c, fiber.StatusUnauthorized, "belum terautentikasi")
+		return helper.Unauthorized("belum terautentikasi")
 	}
 
 	// 2. Parse body.
 	var req model.ChangePasswordRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
 
-	// 3. Aturan bisnis: old wajib diisi, new lolos checkPasswordStrength.
-	if errs := ValidateChangePassword(req); len(errs) > 0 {
-		return helper.FailValidation(c, errs)
+	// 3. Aturan bisnis: old wajib diisi, new lolos aturan kekuatan
+	// yang sama dengan register — semuanya via tag pada model.
+	if errs := helper.ValidateStruct(req); errs != nil {
+		return helper.Validation(errs)
 	}
 
 	// 4. Ambil user, verifikasi old password.
 	user, err := s.users.FindByID(ctx, authUser.UserID)
 	if err != nil {
-		return helper.Fail(c, fiber.StatusUnauthorized, "user tidak ditemukan")
+		return helper.Unauthorized("user tidak ditemukan")
 	}
 	if !helper.VerifyPassword(user.Password, req.OldPassword) {
 		// Pesan sengaja umum agar penyerang tidak bisa menebak
 		// username vs password salah.
-		return helper.Fail(c, fiber.StatusForbidden, "password lama tidak cocok")
+		return helper.Forbidden("password lama tidak cocok")
 	}
 
 	// 5. Hash password baru + simpan.
 	hashed, err := helper.HashPassword(req.NewPassword)
 	if err != nil {
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal memproses password")
+		return helper.Internal(err)
 	}
 	if err := s.users.UpdatePassword(ctx, user.ID, hashed); err != nil {
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal menyimpan password baru")
+		return helper.Internal(err)
 	}
 
-	// 6. Cabut SEMUA refresh token aktif user ini.
+	// 5.5. Cabut SEMUA refresh token aktif user ini.
 	if err := s.tokens.RevokeAllForUser(ctx, user.ID); err != nil {
 		// Kegagalan di langkah ini tidak membatalkan perubahan
 		// password (sudah disimpan). Log saja agar bisa ditindaklanjuti.
@@ -249,11 +254,11 @@ func (s *AuthService) Me(c *fiber.Ctx) error {
 
 	authUser, ok := helper.CurrentUser(c)
 	if !ok {
-		return helper.Fail(c, fiber.StatusUnauthorized, "belum terautentikasi")
+		return helper.Unauthorized("belum terautentikasi")
 	}
 	user, err := s.users.FindByID(ctx, authUser.UserID)
 	if err != nil {
-		return helper.Fail(c, fiber.StatusUnauthorized, "user tidak ditemukan")
+		return helper.Unauthorized("user tidak ditemukan")
 	}
 	// Password tidak muncul di response: tag json:"-" di model.User
 	return helper.Success(c, fiber.StatusOK, "profil berhasil diambil", user)

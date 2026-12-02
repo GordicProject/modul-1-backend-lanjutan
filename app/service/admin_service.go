@@ -41,8 +41,7 @@ func (s *AdminService) ListUsers(c *fiber.Ctx) error {
 
 	users, err := s.users.FindAll(ctx)
 	if err != nil {
-		return helper.Fail(c, fiber.StatusInternalServerError,
-			"gagal mengambil daftar user")
+		return helper.Internal(err)
 	}
 	// 200 + pesan; data kosong diizinkaan (bukan error).
 	return helper.Success(c, fiber.StatusOK, "daftar user berhasil diambil", users)
@@ -58,34 +57,34 @@ func (s *AdminService) UpdateRole(c *fiber.Ctx) error {
 
 	id, ok := helper.ParamID(c)
 	if !ok {
-		return helper.Fail(c, fiber.StatusBadRequest, "id harus berupa angka positif")
+		return helper.BadRequest("id harus berupa angka positif")
 	}
 	var req model.UpdateRoleRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
 	req.Role = strings.TrimSpace(req.Role)
 	if !validRoles[req.Role] {
-		return helper.Fail(c, fiber.StatusBadRequest,
+		return helper.BadRequest(
 			"role harus 'user' atau 'admin'")
 	}
 
 	// Ambil identitas pemanggil; tolak bila operator = target.
 	operator, ok := helper.CurrentUser(c)
 	if !ok {
-		return helper.Fail(c, fiber.StatusUnauthorized, "belum terautentikasi")
+		return helper.Unauthorized("belum terautentikasi")
 	}
 	if operator.UserID == id {
-		return helper.Fail(c, fiber.StatusConflict,
+		return helper.Conflict(
 			"tidak dapat mengubah role akun Anda sendiri")
 	}
 
 	updated, err := s.users.UpdateRole(ctx, id, req.Role)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return helper.Fail(c, fiber.StatusNotFound, "user tidak ditemukan")
+			return helper.NotFound("user tidak ditemukan")
 		}
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal mengubah role")
+		return helper.Internal(err)
 	}
 	return helper.Success(c, fiber.StatusOK, "role berhasil diubah", updated)
 }
@@ -98,31 +97,31 @@ func (s *AdminService) SetActive(c *fiber.Ctx) error {
 
 	id, ok := helper.ParamID(c)
 	if !ok {
-		return helper.Fail(c, fiber.StatusBadRequest, "id harus berupa angka positif")
+		return helper.BadRequest("id harus berupa angka positif")
 	}
 	var req model.SetActiveRequest
 	if err := c.BodyParser(&req); err != nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "body harus berupa JSON yang valid")
+		return helper.BadRequest("body harus berupa JSON yang valid")
 	}
 	if req.IsActive == nil {
-		return helper.Fail(c, fiber.StatusBadRequest, "field isActive wajib diisi")
+		return helper.BadRequest("field isActive wajib diisi")
 	}
 
 	operator, ok := helper.CurrentUser(c)
 	if !ok {
-		return helper.Fail(c, fiber.StatusUnauthorized, "belum terautentikasi")
+		return helper.Unauthorized("belum terautentikasi")
 	}
 	if operator.UserID == id {
-		return helper.Fail(c, fiber.StatusConflict,
+		return helper.Conflict(
 			"tidak dapat menonaktifkan akun Anda sendiri")
 	}
 
 	updated, err := s.users.SetActive(ctx, id, *req.IsActive)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return helper.Fail(c, fiber.StatusNotFound, "user tidak ditemukan")
+			return helper.NotFound("user tidak ditemukan")
 		}
-		return helper.Fail(c, fiber.StatusInternalServerError, "gagal mengubah status")
+		return helper.Internal(err)
 	}
 	return helper.Success(c, fiber.StatusOK, "status berhasil diubah", updated)
 }

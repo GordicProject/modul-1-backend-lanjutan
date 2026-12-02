@@ -23,6 +23,18 @@ func SuccessList(c *fiber.Ctx, message string, data any, meta *model.Meta) error
 	})
 }
 
+// SuccessCursor mengirim daftar beserta metadata paginasi berbasis
+// cursor (next_cursor + has_more, tanpa total halaman). Meta memakai
+// CursorMeta, bukan Meta offset-based, karena bentuknya berbeda.
+func SuccessCursor(c *fiber.Ctx, message string, data any, meta *model.CursorMeta) error {
+	return c.Status(fiber.StatusOK).JSON(struct {
+		Success bool            `json:"success"`
+		Message string          `json:"message,omitempty"`
+		Data    any             `json:"data,omitempty"`
+		Meta    *model.CursorMeta `json:"meta,omitempty"`
+	}{Success: true, Message: message, Data: data, Meta: meta})
+}
+
 // Created mengirim 201 sekaligus memasang header Location.
 func Created(c *fiber.Ctx, message string, data any, location string) error {
 	c.Set("Location", location)
@@ -36,16 +48,9 @@ func NoContent(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
-// Fail mengirim pesan error dengan status tertentu.
-func Fail(c *fiber.Ctx, status int, message string) error {
-	return c.Status(status).JSON(model.WebResponse{
-		Success: false, Message: message,
-	})
-}
-
-// FailValidation mengirim 422 beserta rincian per-field.
-func FailValidation(c *fiber.Ctx, errs map[string]string) error {
-	return c.Status(fiber.StatusUnprocessableEntity).JSON(model.WebResponse{
-		Success: false, Message: "validasi gagal", Errors: errs,
-	})
-}
+// Kegagalan tidak ditangani di sini. Handler membuat *AppError
+// (lihat errors.go) lalu mengembalikannya; ErrorHandler terpusat di
+// config/app.go yang menuliskan respons. Selama helper penulisan
+// respons error masih tersedia di package ini, selalu ada godaan
+// memakainya dan merusak keseragaman — compiler menegakkan aturan
+// dengan cara helper-nya memang tak ada.

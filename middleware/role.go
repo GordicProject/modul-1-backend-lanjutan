@@ -33,7 +33,7 @@ func RequireRole(roles ...string) fiber.Handler {
 		// pandang client, "anda belum terautentikasi" lebih tepat.
 		authUser, ok := helper.CurrentUser(c)
 		if !ok {
-			return helper.Fail(c, fiber.StatusUnauthorized,
+			return helper.Unauthorized(
 				"belum terautentikasi; pasang RequireAuth sebelum RequireRole")
 		}
 		if !allowed[authUser.Role] {
@@ -41,7 +41,7 @@ func RequireRole(roles ...string) fiber.Handler {
 			// kredensial salah/kosong; 403 berarti kredensial TAPI
 			// hak akses tidak cukup. Membedakan keduanya penting
 			// agar client tahu harus login ulang atau tidak.
-			return helper.Fail(c, fiber.StatusForbidden,
+			return helper.Forbidden(
 				"akses ditolak: memerlukan role "+joinRoles(roles))
 		}
 		return c.Next()

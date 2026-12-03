@@ -286,6 +286,8 @@ func main() {
 		runSwap()
 	case "supervisor":
 		runSupervisor()
+	case "supswap":
+		runSupSwap()
 	default:
 		fmt.Fprintln(os.Stderr, "mode tak dikenal:", *mode)
 		os.Exit(1)
@@ -455,14 +457,15 @@ func runSupervisor() {
 	fmt.Printf("  waktu total: %.2fs\n", elapsed.Seconds())
 }
 
-// resetSupervisor mengosongkan supervisions supID dan mengembalikan
-// counter ke 0 — prasyarat antar-run agar hasil bisa dibandingkan.
+// resetSupervisor mengosongkan supervisions supID, mengembalikan
+// counter ke 0 dan kuota ke 3 — prasyarat antar-run agar hasil
+// bisa dibandingkan.
 func resetSupervisor() {
 	if out := psqlQuery(fmt.Sprintf(`DELETE FROM supervisions WHERE supervisor_id=%d`, supID)); strings.Contains(out, "err") {
 		fmt.Println("  (reset hapus supervisions gagal:", out, ")")
 	}
-	if out := psqlQuery(fmt.Sprintf(`UPDATE supervisors SET supervised_count=0 WHERE id=%d`, supID)); strings.Contains(out, "err") {
-		fmt.Println("  (reset counter gagal:", out, ")")
+	if out := psqlQuery(fmt.Sprintf(`UPDATE supervisors SET supervised_count=0, quota=3 WHERE id=%d`, supID)); strings.Contains(out, "err") {
+		fmt.Println("  (reset counter/kuota gagal:", out, ")")
 	}
 }
 
@@ -473,6 +476,98 @@ func supervisorConsistency(id int) string {
 		return fmt.Sprintf("sup%d supervised_count=%s baris=%s -> KONSISTEN", id, count, rows)
 	}
 	return fmt.Sprintf("sup%d supervised_count=%s baris=%s -> TIDAK KONSISTEN", id, count, rows)
+}
+
+// D.3.4: 20 pasang (mhs01..20 di sup1, mhs21..40 di sup2) switch
+// berlawanan arah serentak. Diharapkan: 200 OK 40, 0 deadlock, KONSISTEN.
+func runSupSwap() {
+	tok := *adminTok
+	if tok == "" {
+		m := helper.NewJWTManager(loadJWTSecret(), "praktikum-backend", 30*time.Minute)
+		t, err := m.GenerateAccess(model.User{ID: 2, Username: "hacker", Role: "admin"})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "gagal membuat admin token:", err)
+			os.Exit(1)
+		}
+		tok = t
+	}
+
+	// Reset: mhs01..20 -> sup1, mhs21..40 -> sup2 (prasyarat antar-run).
+	resetSupSwap()
+
+	type swReq struct {
+		FromSupervisorID int `json:"from_supervisor_id"`
+		ToSupervisorID   int `json:"to_supervisor_id"`
+		StudentUserID    int `json:"student_user_id"`
+	}
+
+	jobs := make([]struct {
+		student int
+		from, to int
+	}, 40)
+	for i := 0; i < 20; i++ {
+		jobs[i] = struct {
+			student int
+			from, to int
+		}{11 + i, 1, 2}       // mhs01..20: sup1 -> sup2
+		jobs[20+i] = struct {
+			student int
+			from, to int
+		}{31 + i, 2, 1}       // mhs21..40: sup2 -> sup1
+	}
+
+	t0 := time.Now()
+	tally := fire(40, func(i int) string {
+		j := jobs[i]
+		body := swReq{FromSupervisorID: j.from, ToSupervisorID: j.to, StudentUserID: j.student}
+		r := doReq("POST", fmt.Sprintf("%s/supervisors/switch", *apiBase), tok, body)
+		return resultLabel(r)
+	})
+	elapsed := time.Since(t0)
+
+	fmt.Println("=== MODE: supswap (20 pasang sup1<->sup2 berlawanan) ===")
+	for _, k := range sortedKeys(tally) {
+		fmt.Printf("  %s: %d\n", k, tally[k])
+	}
+	c1 := supervisorConsistency(1)
+	c2 := supervisorConsistency(2)
+	fmt.Println(" ", c1)
+	fmt.Println(" ", c2)
+	ok := tally["200 OK"]
+	deadlock := 0
+	for k, v := range tally {
+		if strings.Contains(k, "deadline") || strings.Contains(k, "40P01") {
+			deadlock += v
+		}
+	}
+	v := "KONSISTEN"
+	if ok != 40 || deadlock > 0 || !strings.Contains(c1, "KONSISTEN") || !strings.Contains(c2, "KONSISTEN") {
+		v = "TIDAK KONSISTEN"
+	}
+	fmt.Printf("  VERDICT: %s (200 OK=%d/40, deadlock=%d, <1s=%v)\n",
+		v, ok, deadlock, elapsed < time.Second)
+	fmt.Printf("  waktu total: %.2fs\n", elapsed.Seconds())
+}
+
+// resetSupSwap mengembalikan pre-state: mhs01..20 di sup1, mhs21..40 di sup2.
+func resetSupSwap() {
+	if out := psqlQuery(`DELETE FROM supervisions WHERE supervisor_id IN (1,2)`); strings.Contains(out, "err") {
+		fmt.Println("  (reset supervisions gagal:", out, ")")
+	}
+	if out := psqlQuery(`UPDATE supervisors SET supervised_count=0 WHERE id IN (1,2)`); strings.Contains(out, "err") {
+		fmt.Println("  (reset counter gagal:", out, ")")
+	}
+	if out := psqlQuery(`INSERT INTO supervisions (supervisor_id, user_id)
+		SELECT 1, u.id FROM users u WHERE u.username >= 'mhs01' AND u.username <= 'mhs20'`); strings.Contains(out, "err") {
+		fmt.Println("  (seed sup1 gagal:", out, ")")
+	}
+	if out := psqlQuery(`INSERT INTO supervisions (supervisor_id, user_id)
+		SELECT 2, u.id FROM users u WHERE u.username >= 'mhs21' AND u.username <= 'mhs40'`); strings.Contains(out, "err") {
+		fmt.Println("  (seed sup2 gagal:", out, ")")
+	}
+	psqlQuery(`UPDATE supervisors SET supervised_count = (
+		SELECT COUNT(*) FROM supervisions s WHERE s.supervisor_id = supervisors.id)
+		WHERE id IN (1,2)`)
 }
 
 // ---------- verdict helpers ----------

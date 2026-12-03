@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS supervisions (
     supervisor_id INTEGER NOT NULL REFERENCES supervisors(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT supervisions_supervisor_user_unique UNIQUE (supervisor_id, user_id)
+    -- Satu mahasiswa hanya boleh memiliki SATU pembimbing, dijamin di level database.
+    CONSTRAINT supervisions_user_unique UNIQUE (user_id)
 );
 CREATE INDEX IF NOT EXISTS supervisions_user_idx ON supervisions (user_id);
 

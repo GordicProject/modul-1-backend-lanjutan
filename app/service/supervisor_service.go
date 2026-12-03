@@ -140,22 +140,23 @@ func (s *SupervisorService) Switch(c *fiber.Ctx) error {
 		if err := repo.LockSupervisor(ctx, second); err != nil {
 			return err
 		}
-		// Ambil slot di tujuan LEBIH DULU.
+		// Hapus relasi lama + kurangi counter lama.
+		// Dengan UNIQUE(user_id), mahasiswa hanya bisa ada di SATU
+		// supervisi, jadi hapus dulu baru insert ke tujuan.
+		if err := repo.DeleteSupervision(ctx, req.FromSupervisorID, req.StudentUserID); err != nil {
+			return err
+		}
+		if _, err := repo.DecrementSupervised(ctx, req.FromSupervisorID); err != nil {
+			return err
+		}
+		// Ambil slot di tujuan. Bila penuh, error ini memicu rollback
+		// seluruh transaksi sehingga relasi lama tetap utuh.
 		var err error
 		joined, err = repo.IncrementSupervised(ctx, req.ToSupervisorID)
 		if err != nil {
 			return err
 		}
-		// Catat relasi baru.
-		if err := repo.InsertSupervision(ctx, req.ToSupervisorID, req.StudentUserID); err != nil {
-			return err
-		}
-		// Hapus relasi lama + kurangi counter lama.
-		if err := repo.DeleteSupervision(ctx, req.FromSupervisorID, req.StudentUserID); err != nil {
-			return err
-		}
-		_, err = repo.DecrementSupervised(ctx, req.FromSupervisorID)
-		return err
+		return repo.InsertSupervision(ctx, req.ToSupervisorID, req.StudentUserID)
 	})
 	if err != nil {
 		return translateSupervisorError(err)

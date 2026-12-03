@@ -206,3 +206,28 @@ Server akan menutup koneksi database dengan rapi (graceful shutdown).
 - `migrations/reset.sql` menghapus semua data.
 - `api-students.exe` di root adalah binary build lama — hapus jika tidak
   diperlukan.
+
+## Audit Log (Modul 10.4)
+
+Setiap event keamanan (401, 403, 413, 429, 5xx) dicatat otomatis ke
+`logs/audit.log` dalam format JSON terstruktur.
+
+```bash
+# Lihat 20 event terakhir
+tail -20 logs/audit.log
+
+# Cari event rate limit
+grep "rate_limit" logs/audit.log
+
+# Cari event akses ditolak
+grep "access_denied" logs/audit.log
+```
+
+Contoh baris:
+
+```json
+{"time":"2026-12-03T10:23:45Z","level":"WARN","msg":"audit_event",
+ "request_id":"abc-123","event_type":"rate_limit_triggered",
+ "ip":"127.0.0.1","method":"POST","path":"/api/v1/auth/login",
+ "status_code":429}
+```

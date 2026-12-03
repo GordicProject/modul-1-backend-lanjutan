@@ -34,6 +34,19 @@ func NewApp(logger *slog.Logger, deps Dependencies) *fiber.App {
 
 	allowedOrigins := GetEnv("ALLOWED_ORIGINS", "")
 	middleware.Register(app, logger, allowedOrigins)
+
+	// Modul 10.3: Middleware Security — buang header tidak terpercaya,
+	// cek ukuran body, bersihkan parameter duplikat di query string.
+	app.Use(middleware.SecurityMiddleware())
+
+	// Modul 10.4: Audit Trail — catat event keamanan ke logs/audit.log.
+	if auditLogger, err := middleware.NewAuditLogger(); err == nil {
+		app.Use(auditLogger.AuditMiddleware())
+	} else {
+		logger.Warn("gagal membuat audit logger, event keamanan tidak akan dicatat",
+			slog.String("error", err.Error()))
+	}
+
 	route.Register(app, deps)
 
 	// Penampung terakhir untuk URL yang tidak dikenal — lewat jalur yang

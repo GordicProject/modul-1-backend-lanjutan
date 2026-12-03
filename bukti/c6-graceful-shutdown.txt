@@ -1,0 +1,33 @@
+# C.6 — Graceful Shutdown
+
+Status: PENDING — Redis belum terpasang.
+Setup: `MAILER_DELAY_MS=5000`, `MAILER_FAIL_EVERY=0`, Redis up, worker aktif.
+
+## Langkah
+
+1. Ubah `.env`: `MAILER_DELAY_MS=5000`. Restart worker.
+2. Kosongkan `logs/mail.log`.
+3. Sebagai mhsuji: POST /courses/9/enroll -> 201
+4. Tunggu sampai log `relay_done` muncul (event sudah di-enqueue).
+5. Tekan Ctrl+C di terminal worker ±2 detik setelah `relay_done`
+   (email sedang dikirim; MAILER_DELAY_MS=5000).
+
+## Yang harus diamati
+
+- Worker TIDAK berhenti langsung: menunggu email selesai (delay 5 dtk),
+  menulis `notification_processed`, baru berhenti.
+- Setelah worker berhenti:
+  - `logs/mail.log` bertambah 1 baris untuk mhsuji
+  - `SELECT COUNT(*) FROM notifications WHERE user_id=77` bertambah 1
+- Aplikasi berhenti dengan rapi (pesan `aplikasi berhenti dengan rapi` di log)
+
+## Kembalikan
+
+Setelah uji, ubah `MAILER_DELAY_MS=1500` di `.env`.
+
+## Query
+
+```
+SELECT COUNT(*) FROM notifications
+WHERE user_id = 77 AND outbox_id = (SELECT MAX(id) FROM outbox);
+```

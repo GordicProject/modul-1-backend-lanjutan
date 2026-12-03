@@ -1,0 +1,44 @@
+# C.5 — Idempotency (6 salinan task, 1 email)
+
+Status: PENDING — Redis belum terpasang.
+Setup: `MAILER_FAIL_EVERY=0`, Redis up. Worker DIMATIKAN dulu.
+
+## Langkah
+
+1. Matikan worker (Ctrl+C di terminal worker).
+2. Sebagai mhsuji: POST /courses/8/enroll -> 201
+   (relay ada di proses worker, jadi event tertahan di outbox)
+3. `SELECT MAX(id) FROM outbox;` — catat sebagai `<id>`.
+   Pastikan `published_at` masih NULL.
+4. Jalankan: `go run ./tools/redeliver -outbox <id> -copies 5`
+   → 5 salinan task di Redis (TaskID sama, relay akan tambah 1 lagi)
+5. Nyalakan worker, tunggu 8 detik.
+
+## Yang harus diamati
+
+```
+SELECT COUNT(*) FROM notifications WHERE outbox_id = <id>;
+```
+= 1 (tepat satu, bukan 5 atau 6)
+
+```
+(Select-String -Path logs\mail.log -Pattern "mhsuji@").Count
+```
+bertambah TEPAT 1 baris (dari 0 sebelum C.5)
+
+Log worker: TEPAT ENAM baris `notification_processed` untuk `outbox_id=<id>`:
+ - satu `already_sent: false`
+ - lima `already_sent: true`
+
+Kurang dari 6 = sebagian salinan tidak pernah dikerjakan
+(idempotency belum teruji). Lebih dari 6 = ada task ekstra.
+
+## Query monitoring
+
+```
+SELECT o.id, o.event_type, o.published_at IS NOT NULL AS di_publish,
+       n.subject, n.sent_at
+FROM outbox o
+LEFT JOIN notifications n ON n.outbox_id = o.id
+WHERE o.id = <id>;
+```

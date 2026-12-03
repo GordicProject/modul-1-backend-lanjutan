@@ -27,6 +27,10 @@ const (
 // EnrollmentEvent adalah isi sebuah event KRS. Nama dan kode kelas DISALIN
 // ke event (bukan hanya id) karena event adalah catatan tentang apa yang
 // terjadi PADA SAAT ITU.
+//
+// Nomor urut event TIDAK disimpan di sini: NotificationJob.OutboxID sudah
+// menjadi nomor urut monotonik (BIGSERIAL), dan worker memakainya untuk
+// mengabaikan event usang (D.4.4 Opsi B).
 type EnrollmentEvent struct {
 	UserID         int    `json:"user_id"`
 	CourseID       int    `json:"course_id"`

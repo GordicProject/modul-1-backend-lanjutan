@@ -1,0 +1,48 @@
+# C.1 — Jalur Normal
+
+Status: PENDING — Redis belum terpasang.
+Setup: `MAILER_FAIL_EVERY=0`, Redis up, worker aktif.
+Jalankan `reset11.sql` + kosongkan `logs/mail.log` sebelum mulai.
+
+## Permintaan (sebagai mhsuji, id=77, urut)
+
+ 1. POST /courses/2/enroll      -> 201
+ 2. POST /courses/2/enroll      -> 409 ALREADY_ENROLLED
+ 3. DELETE /courses/2/enroll    -> 204
+ 4. POST /courses/2/enroll      -> 201
+ 5. POST /enrollments/swap {from:2,to:4} -> 200
+
+## Yang harus diamati (setelah 5 dtk)
+
+### outbox (psql)
+```
+SELECT id, event_type, published_at IS NOT NULL AS di_publish
+FROM outbox WHERE (payload->>'user_id')::INT = 77
+ORDER BY id;
+```
+Hasil: TEPAT 4 baris, urut: created, dropped, created, swapped.
+Permintaan #2 (409) tidak boleh meninggalkan jejak.
+
+### notifications
+```
+SELECT outbox_id, subject FROM notifications
+WHERE user_id = 77 ORDER BY outbox_id DESC;
+```
+Hasil: 4 baris, dari terbaru:
+1. KRS: pindah dari IF102 Basis Data Lanjut ke IF302 Keamanan Informasi
+2. KRS: berhasil terdaftar di IF102 Basis Data Lanjut
+3. KRS: keluar dari IF102 Basis Data Lanjut
+4. KRS: berhasil terdaftar di IF102 Basis Data Lanjut
+
+### mail.log
+```
+(Select-String -Path logs\mail.log -Pattern "mhsuji@").Count
+```
+Hasil: TEPAT 4
+
+### /admin/queue
+```
+outbox_pending: 0
+queue.completed: 4
+queue.pending:   0
+```

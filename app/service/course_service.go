@@ -139,7 +139,10 @@ func (s *CourseService) Enroll(c *fiber.Ctx) error {
 		// 4. Catat event ke outbox, memakai transaction yang SAMA (WithTx(tx)).
 		//    Bila langkah 5 gagal, catatan ini ikut dibatalkan bersama
 		//    penambahan kursi pada langkah 3.
-		if err := s.outbox.WithTx(tx).Insert(ctx, model.EventEnrollmentCreated, model.EnrollmentEvent{
+		//    Outbox_id yang dikembalikan tidak perlu ditampung: dialah yang
+		//    dibawa NotificationJob dan dipakai worker sebagai penanda urutan
+		//    event usang (D.4.4 Opsi B).
+		if _, err := s.outbox.WithTx(tx).Insert(ctx, model.EventEnrollmentCreated, model.EnrollmentEvent{
 			UserID: current.UserID, CourseID: enrolled.ID,
 			CourseCode: enrolled.Code, CourseName: enrolled.Name,
 		}); err != nil {
@@ -183,10 +186,13 @@ func (s *CourseService) Drop(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		return s.outbox.WithTx(tx).Insert(ctx, model.EventEnrollmentDropped, model.EnrollmentEvent{
+		if _, err := s.outbox.WithTx(tx).Insert(ctx, model.EventEnrollmentDropped, model.EnrollmentEvent{
 			UserID: current.UserID, CourseID: course.ID,
 			CourseCode: course.Code, CourseName: course.Name,
-		})
+		}); err != nil {
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return translateCourseError(err)
@@ -262,11 +268,14 @@ func (s *CourseService) Swap(c *fiber.Ctx) error {
 			return err
 		}
 		// Satu event "pindah", bukan dua event "keluar" dan "masuk".
-		return s.outbox.WithTx(tx).Insert(ctx, model.EventEnrollmentSwapped, model.EnrollmentEvent{
+		if _, err := s.outbox.WithTx(tx).Insert(ctx, model.EventEnrollmentSwapped, model.EnrollmentEvent{
 			UserID: current.UserID, CourseID: to.ID,
 			CourseCode: to.Code, CourseName: to.Name,
 			FromCourseCode: from.Code, FromCourseName: from.Name,
-		})
+		}); err != nil {
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return translateCourseError(err)
@@ -331,9 +340,11 @@ func (s *CourseService) UpdateQuota(c *fiber.Ctx) error {
 			return err
 		}
 
-		// 3. Fan-out: satu baris outbox per user.
+		// 3. Fan-out: satu baris outbox per user. Outbox_id tiap baris
+		//    monotonik, jadi fan-out dari satu perubahan kuota punya
+		//    id berurutan — cukup bagi worker membandingkan usang atau baru.
 		for _, uid := range userIDs {
-			if err := s.outbox.WithTx(tx).Insert(ctx, model.EventCourseQuotaChanged, model.QuotaEvent{
+			if _, err := s.outbox.WithTx(tx).Insert(ctx, model.EventCourseQuotaChanged, model.QuotaEvent{
 				UserID:     uid,
 				CourseID:   id,
 				CourseCode: updated.Code,

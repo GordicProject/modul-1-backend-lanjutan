@@ -1,4 +1,8 @@
-C.1 — jalur normal (sebelum perbaikan #4,#5,#6).
+Kesalahan #5 — app/service/course_service.go, Enroll langkah 4
+memakai s.outbox (pool), bukan s.outbox.WithTx(tx) (transaction KRS).
+
+Uji pengungkap: C.1.
+
 Permintaan (urut, sebagai mhsuji id=77):
  1. POST /courses/2/enroll      -> 201
  2. POST /courses/2/enroll      -> 409 ALREADY_ENROLLED
@@ -7,7 +11,7 @@ Permintaan (urut, sebagai mhsuji id=77):
  5. POST /enrollments/swap {from:2,to:4} -> 200
 
 Hasil di database (SELECT * FROM outbox WHERE user_id='77'):
- id |     event_type     | di_publish | uid | course 
+ id |     event_type     | di_publish | uid | course
 ----+--------------------+------------+-----+--------
   1 | enrollment.created | f          | 77  | IF102
   2 | enrollment.created | f          | 77  | IF102
@@ -17,7 +21,13 @@ Hasil di database (SELECT * FROM outbox WHERE user_id='77'):
 (5 rows)
 
 Harus ada: TEPAT 4 baris: created, dropped, created, swapped.
-Diamati:  5 baris (baris 2 adalah yatim dari request #2 yang 409 — bukti bug #5 s.outbox.Insert tanpa WithTx)
-          dan 4 baris enrollment.created + 1 swapped, TIDAK ADA enrollment.dropped (bukti bug #6, Drop pakai EventEnrollmentCreated)
+Diamati:  5 baris — baris 2 yatim dari request #2 yang 409:
+  s.outbox.Insert di luar transaction (pool) → commit sendiri walau
+  InsertEnrollment gagal (ALREADY_ENROLLED) dan tx di-rollback.
+  Catatan outbox tidak ikut rollback.
 
-GET /notifications/mine (mhsuji) — worker belum jalan (tanpa Redis), tidak ada notifikasi.
+Perbaikan: s.outbox.WithTx(tx).Insert(...) — Insert mengikuti
+tx KRS, jadi kegagalan langkah 5 (InsertEnrollment) ikut
+membatalkan catatan outbox.
+
+Bukti sesudah: 05-course-service-sesudah.txt.

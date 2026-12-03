@@ -1,0 +1,28 @@
+Kesalahan #6 — app/service/course_service.go, Drop memakai
+model.EventEnrollmentCreated (seharusnya EventEnrollmentDropped).
+
+Uji pengungkap: C.1.
+
+Data yang sama dengan #5 (SELECT * FROM outbox WHERE user_id='77'):
+
+ id |     event_type     | di_publish | uid | course
+----+--------------------+------------+-----+--------
+  1 | enrollment.created | f          | 77  | IF102
+  2 | enrollment.created | f          | 77  | IF102
+  3 | enrollment.created | f          | 77  | IF102
+  4 | enrollment.created | f          | 77  | IF102
+  5 | enrollment.swapped | f          | 77  | IF302
+(5 rows)
+
+Harus ada: created, DROPPED, created, swapped.
+Diamati: SEMUA created + 1 swapped; TIDAK ADA enrollment.dropped
+  walau request #3 (DELETE /courses/2/enroll) berhasil 204 dan
+  menghapus pendaftaran di tabel enrollments.
+
+Akar: Drop mencatat model.EventEnrollmentCreated — typo konstanta.
+Konsumen (worker) membangun pesan "berhasil terdaftar di ..."
+untuk mahasiswa yang justru baru keluar dari kelas.
+
+Perbaikan: model.EventEnrollmentDropped.
+
+Bukti sesudah: 06-course-service-sesudah.txt.

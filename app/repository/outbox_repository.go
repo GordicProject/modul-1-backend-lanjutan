@@ -13,7 +13,10 @@ type OutboxRepository interface {
 	WithTx(tx DBTX) OutboxRepository
 	// Insert WAJIB dipanggil lewat repository hasil WithTx, di dalam
 	// transaction yang sama dengan perubahan data yang dicatatnya.
-	Insert(ctx context.Context, eventType string, event any) error
+	// Mengembalikan outbox_id yang baru dibuat (nomor urut monotonik,
+	// BIGSERIAL) — dialah yang dipakai worker sebagai penanda urutan
+	// event (D.4.4 Opsi B), jadi pemanggil tidak perlu menampungnya.
+	Insert(ctx context.Context, eventType string, event any) (int64, error)
 	// FetchUnpublished mengunci baris yang diambil sampai transaction selesai;
 	// hanya bermakna bila dipanggil di dalam transaction.
 	FetchUnpublished(ctx context.Context, limit int) ([]model.OutboxEvent, error)
@@ -31,18 +34,19 @@ func (r *outboxPostgresRepository) WithTx(tx DBTX) OutboxRepository {
 	return &outboxPostgresRepository{db: tx}
 }
 
-func (r *outboxPostgresRepository) Insert(ctx context.Context, eventType string, event any) error {
+func (r *outboxPostgresRepository) Insert(ctx context.Context, eventType string, event any) (int64, error) {
 	payload, err := json.Marshal(event)
 	if err != nil {
-		return fmt.Errorf("menyusun payload outbox: %w", err)
+		return 0, fmt.Errorf("menyusun payload outbox: %w", err)
 	}
-	_, err = r.db.Exec(ctx,
-		`INSERT INTO outbox (event_type, payload) VALUES ($1, $2)`,
-		eventType, payload)
+	var id int64
+	err = r.db.QueryRow(ctx,
+		`INSERT INTO outbox (event_type, payload) VALUES ($1, $2) RETURNING id`,
+		eventType, payload).Scan(&id)
 	if err != nil {
-		return fmt.Errorf("mencatat outbox: %w", err)
+		return 0, fmt.Errorf("mencatat outbox: %w", err)
 	}
-	return nil
+	return id, nil
 }
 
 // FetchUnpublished memakai FOR UPDATE SKIP LOCKED:

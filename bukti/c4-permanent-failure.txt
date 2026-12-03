@@ -1,0 +1,32 @@
+# C.4 — Permanent Failure (SkipRetry langsung archived)
+
+Status: PENDING — Redis belum terpasang.
+Setup: `MAILER_FAIL_EVERY=0`, Redis up, worker aktif.
+Jalankan `reset11.sql` + kosongkan `logs/mail.log`.
+
+## Langkah
+
+1. Catat nilai `queue.archived` di `GET /admin/queue` sebelum mulai.
+2. Sebagai `salahalamat` (email salah@kampus.invalid):
+   POST /courses/2/enroll -> 201
+3. Tunggu 15 detik.
+
+## Yang harus diamati
+
+```
+GET /admin/queue:
+  queue.archived  bertambah TEPAT 1 (dari nilai awal)
+  queue.retry     bernilai 0
+```
+
+Log worker: TEPAT SATU baris `task_failed` yang menyebut `kampus.invalid`,
+attempt `"1/6"`.
+
+Catatan: Asynq menulis warning "Retry exhausted for task id=..." saat
+task masuk archived, termasuk karena SkipRetry. Kalimat itu TIDAK berarti
+jatah attempt habis — yang menentukan adalah jumlah baris `task_failed`.
+
+Bila bug #8 belum diperbaiki (`%v: %w` alih-alih `%w: %v`):
+ - `task_failed` muncul 6× (attempt 1/6 s.d. 6/6)
+ - `queue.retry` tidak nol
+ - `queue.archived` baru bertambah setelah ±30 detik (6 attempt × 2 dtk backoff)

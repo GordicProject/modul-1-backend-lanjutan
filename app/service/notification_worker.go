@@ -96,8 +96,29 @@ func (w *NotificationWorker) HandleSend(ctx context.Context, t *asynq.Task) erro
 		msg = buildMsg
 	}
 
+	// Cek-usang (D.4.4 Opsi B): outbox_id yang kita pegang sudah melewati
+	// outbox_id terbaru yang tercatat untuk user ini? Artinya event yang
+	// lebih baru sudah diproses lebih dulu; email ini usang dan dilewati.
+	// Dipasang SEBELUM Claim agar baris usang tidak tercatat, dan SEBELUM
+	// kirim agar tidak ada email ganda. Cek di luar transaction (pool)
+	// — hanya untuk keputusan logika, bukan aksi.
+	latest, err := w.notifications.MaxOutboxID(ctx, userID)
+	if err != nil {
+		return err // database bermasalah: layak di-retry
+	}
+	if job.OutboxID < latest {
+		retry, _ := asynq.GetRetryCount(ctx)
+		w.logger.Info("event_stale",
+			slog.Int64("outbox_id", job.OutboxID),
+			slog.Int64("latest_outbox_id", latest),
+			slog.String("event", job.EventType),
+			slog.Int("user_id", userID),
+			slog.Int("retry", retry))
+		return nil // usang = tidak gagal; Asynq menandai completed, tidak archived
+	}
+
 	alreadySent := false
-	err := w.tx.WithTxOnce(ctx, func(tx repository.DBTX) error {
+	err = w.tx.WithTxOnce(ctx, func(tx repository.DBTX) error {
 		// Claim dan pengiriman dalam SATU transaction:
 		// - kirim gagal  -> claim ikut batal -> attempt berikutnya masih bisa kirim
 		// - kirim sukses -> claim di-commit  -> attempt berikutnya tidak kirim lagi

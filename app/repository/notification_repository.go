@@ -15,6 +15,10 @@ type NotificationRepository interface {
 	// Claim mencatat bahwa notifikasi untuk sebuah event akan dikirim.
 	// Mengembalikan false bila event itu sudah pernah tercatat.
 	Claim(ctx context.Context, n model.Notification) (bool, error)
+	// MaxOutboxID mengembalikan outbox_id terbesar yang pernah tercatat
+	// untuk user ini; nol berarti belum ada. Dipakai worker mengabaikan
+	// event yang sudah usang (D.4.4 Opsi B).
+	MaxOutboxID(ctx context.Context, userID int) (int64, error)
 	FindByUser(ctx context.Context, userID, limit int) ([]model.Notification, error)
 	Count(ctx context.Context) (int, error)
 }
@@ -82,6 +86,19 @@ func (r *notificationPostgresRepository) FindByUser(ctx context.Context, userID,
 		result = append(result, n)
 	}
 	return result, rows.Err()
+}
+
+// MaxOutboxID memakai COALESCE supaya tabel kosong (atau user belum pernah
+// menerima notifikasi) mengembalikan 0, bukan NULL yang tak bisa discan.
+func (r *notificationPostgresRepository) MaxOutboxID(ctx context.Context, userID int) (int64, error) {
+	var id int64
+	err := r.db.QueryRow(ctx,
+		`SELECT COALESCE(MAX(outbox_id), 0) FROM notifications WHERE user_id = $1`,
+		userID).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("mengambil outbox_id terbaru user: %w", err)
+	}
+	return id, nil
 }
 
 func (r *notificationPostgresRepository) Count(ctx context.Context) (int, error) {

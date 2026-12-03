@@ -1,0 +1,20 @@
+=== SESUDAH ===
+Perbaikan #6: s.outbox.WithTx(tx).Insert(..., model.EventEnrollmentDropped).
+
+Uji ulang C.1 (mhsuji id=77, urutan request sama):
+ 1. POST /courses/2/enroll      -> 201
+ 2. POST /courses/2/enroll      -> 409 ALREADY_ENROLLED
+ 3. DELETE /courses/2/enroll    -> 204
+ 4. POST /courses/2/enroll      -> 201
+ 5. POST /enrollments/swap {from:2,to:4} -> 200
+
+outbox mhsuji:
+ id |     event_type     | published | course
+----+--------------------+-----------+--------
+  6 | enrollment.created | f         | IF102
+  8 | enrollment.dropped | f         | IF102
+  9 | enrollment.created | f         | IF102
+ 10 | enrollment.swapped | f         | IF302
+(4 rows — sekarang ada `enrollment.dropped` pada id 8;
+ id 7 adalah yatim dari bug #5, sudah tidak muncul setelah
+ perbaikan #5 diterapkan)

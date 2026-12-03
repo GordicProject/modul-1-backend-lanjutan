@@ -1,0 +1,95 @@
+# D.3 — Percobaan Pembanding (A/B Test Bug #7)
+
+Status: PENDING — Redis belum terpasang; template untuk dijalankan di
+mesin yang ada Redis + PostgreSQL.
+
+## Tujuan
+
+Bukti bahwa Fix #7 (relay: `ids = append` harus SETELAH `publish` sukses)
+benar-benar memperbaiki gejala C.2 — bukan kebetulan atau placebo.
+Cara: kembalikan bug #7, jalankan C.2, simpan bukti "gagal", pulihkan
+perbaikan, jalankan C.2 lagi, simpan bukti "lolos".
+
+## Setup
+
+Data awal di outbox (3 event belum di-publish, semua `di_publish=NULL`):
+```
+ id | event_type         | di_publish | uid | course
+----+---------------------+------------+-----+--------
+ 11 | enrollment.created | NULL       | 77  | IF102
+ 12 | enrollment.created | NULL       | 77  | IF102
+ 13 | enrollment.dropped | NULL       | 77  | IF102
+```
+Redis: up & running, asynq server aktif.
+
+---
+
+## Tahap 1 — Kembalikan bug #7 (SEBELUM perbaikan)
+
+Ubah `app/service/outbox_relay.go` → `RelayOnce`:
+```go
+// Bug #7: append di SEBELUM publish
+ids = append(ids, e.ID)   // ← di sini
+if err := r.publish(ctx, e); err != nil {
+    return err
+}
+```
+Simpan versi ini di `git stash` atau backup.
+
+Jalankan C.2 dengan Redis SESAAT mati pada event ke-2:
+- Event 11 → publish sukses (Redis up)
+- Event 12 → publish GAGAL (Redis mati di tengah relay)
+- Event 13 → relay abort, `MarkPublished` tidak dipanggil
+
+Hasil yang DIHARAPKAN (bukti bug aktif):
+```
+SELECT id, event_type, di_publish FROM outbox WHERE user_id='77' ORDER BY id;
+ id | event_type         | di_publish
+----+--------------------+------------
+ 11 | enrollment.created | 2026-12-03 ...  ← published ✓
+ 12 | enrollment.created | NULL            ← TIDAK published (gagal publish)
+ 13 | enrollment.dropped | NULL            ← relay abort sebelum MarkPublished
+```
+`/admin/queue` → `outbox_pending = 2` (event 12 & 13), `queue.pending = 1` (hanya event 11 masuk Redis)
+
+Pulihkan perbaikan #7 (git checkout / paste ulang):
+```go
+// Fix #7: append di SETELAH publish sukses
+if err := r.publish(ctx, e); err != nil {
+    return err
+}
+ids = append(ids, e.ID)   // ← di sini
+```
+
+Jalankan C.2 lagi dengan skenario yang sama (Redis mati di event ke-2):
+
+Hasil yang DIHARAPKAN (bukti fix bekerja):
+```
+SELECT id, event_type, di_publish FROM outbox WHERE user_id='77' ORDER BY id;
+ id | event_type         | di_publish
+----+--------------------+------------
+ 11 | enrollment.created | 2026-12-03 ...  ← published ✓
+ 12 | enrollment.created | NULL            ← TIDAK di-mark (append di-skipped karena publish gagal)
+ 13 | enrollment.dropped | NULL            ← relay abort sebelum MarkPublished
+```
+Perbedaan kritis antara bug vs fix:
+- Bug #7: `MarkPublished(ids)` dipanggil dengan `ids=[11,12]` → event 12 juga `di_publish=TIMESTAMP` walau publish gagal → event 12 HILANG (relay tidak ambil lagi)
+- Fix #7: `ids=[11]` (event 12 gagal append) → `MarkPublished([11])` → event 12 tetap `di_publish=NULL` → relay akan ambil lagi pada putaran berikutnya
+
+`/admin/queue` → `outbox_pending = 2` (event 12 & 13 belum published; 11 sudah di Redis)
+
+Catat di `bukti/d3-percobaan-pembanding.txt`:
+- Tangkapan layar / output `SELECT * FROM outbox` (Tahap 1a, 1b)
+- Output `/admin/queue` (Tahap 1a, 1b)
+- Timestamp
+
+---
+
+## Catatan
+
+- Bila RelayOnce abort di event 12, `MarkPublished` TIDAK dipanggil sama sekali
+  (error return). Beda bug vs fix hanya terlihat di `di_publish` event 12:
+  bug = terisi (salah), fix = NULL (benar).
+- Uji C.2 dalam konteks D.1 (sebelum perbaikan #7) menunjukkan `outbox_pending = 2`
+  padahal harus 3 — karena event 12 sudah di-mark padahal tidak masuk Redis.
+- Percobaan ini BUKAN bagian dari Fix; hanya A/B untuk membuktikan Fix #7 bekerja.

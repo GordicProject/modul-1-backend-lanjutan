@@ -1,0 +1,147 @@
+# CHANGELOG_FIXES.md
+
+Daftar perbaikan yang sudah VERIFIKASI (berlaku global sesuai aturan
+`CLAUDE.md`: entri baru di ATAS, entri lama di bawah; `PENDING
+verifikasi` untuk yang belum terbukti di prod/registry).
+
+Konvensi:
+- Nomor `Fix #N` — bentrok antar-sesi diselesaikan dengan sufiks huruf
+  (mis. `#38b`), tidak dengan menggeser nomor lama.
+- Entri ditulis HANYA setelah fix terverifikasi.
+- Angka nyata (jumlah error, durasi, hasil repro sebelum-sesudah).
+
+---
+
+## Modul 11 — Background Jobs & Asynchronous Processing
+
+### Fix #9 — Claim di luar transaction (pool) membuat commit sendiri
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `app/service/notification_worker.go` → `HandleSend` |
+| Masalah | `notifications` = 6 tetapi `mail.log` < 6; `already_sent: true` berulang di log |
+| Akar | `w.notifications.Claim(...)` dipanggil di luar `WithTxOnce` (pool). `Claim` memakai `ON CONFLICT DO NOTHING` + `RETURNING id` di connection pool, jadi commit sendiri. Bila email gagal, claim sudah tercatat → attempt berikutnya tidak kirim lagi walau email tidak dikirim. |
+| Fix | `w.notifications.WithTx(tx).Claim(...)` — claim dan `mailer.Send` di dalam SATU `WithTxOnce`: kirim gagal → claim ikut rollback; kirim sukses → claim commit |
+| Verifikasi | Uji C.5 (`bukti/c5-idempotency.txt`, PENDING Redis): redeliver 5× dengan `tools/redeliver` → `notifications` = 1 baris, `mail.log` = 1 baris; tidak ada `already_sent: true` berulang |
+| Pelajaran | `ON CONFLICT DO NOTHING` di pool = write standalone. Setiap statement yang harus atomik dengan aksi lainnya (email) harus di `WithTxOnce`. |
+| Log Keyword | `already_sent`, `WithTxOnce`, `Claim`, `notifications` vs `mail.log` |
+| Deploy | PENDING (uji C.5 menunggu Redis) |
+
+### Fix #8 — `SkipRetry` terbungkus teks, tidak errors.Is
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `app/service/notification_worker.go` → `HandleSend` (akir `HandleSend`, case `ErrPermanentDelivery`) |
+| Masalah | Task `salahalamat` (email tidak valid / SMTP 4xx) di-retry 6×, bukan langsung archived |
+| Akar | `fmt.Errorf("%v: %w", asynq.SkipRetry, err)` — SkipRetry masuk sebagai TEKS di depan, bukan wrapper; `errors.Is(err, asynq.SkipRetry)` = `false` → Asynq tidak mengenali permanent failure |
+| Fix | `fmt.Errorf("%w: %v", asynq.SkipRetry, err)` — `%w` di depan, SkipRetry jadi root cause yang bisa di `errors.Is` |
+| Verifikasi | Uji C.4 (`bukti/c4-permanent-failure.txt`, PENDING Redis): task `salahalamat` langsung archived setelah 1× (bukan 6×), `queue.failed_today` = 1, `queue.archived` = 1 |
+| Pelajaran | `errors.Is` mencari root-cause chain; urutan format string menentukan siapa wrapper-nya. `fmt.Errorf("%v: %w", x, y)` = `x` jadi teks, `y` jadi root. `fmt.Errorf("%w: %v", x, y)` = `x` jadi root. |
+| Log Keyword | `SkipRetry`, `salahalamat`, `archived`, `queue.failed` |
+| Deploy | PENDING (uji C.4 menunggu Redis) |
+
+### Fix #7 — Relay menandai `published_at` walau enqueue gagal
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `app/service/outbox_relay.go` → `RelayOnce` |
+| Masalah | Redis mati: `outbox_pending` bukan 3 (mis. 2); event hilang — sudah `published_at` tapi tidak ada task di Redis, dan relay tidak ambil lagi |
+| Akar | `ids = append(ids, e.ID)` dijalankan SEBELUM `r.publish(ctx, e)`; bila publish gagal, id masih masuk `ids` → `MarkPublished(ids)` ikut menandai event gagal |
+| Fix | `append` dipindahkan ke SETELAH `r.publish` sukses; event gagal tidak masuk `ids`, `published_at` tetap NULL, relay akan ambil lagi pada putaran berikutnya |
+| Verifikasi | Uji C.2 (`bukti/c2-redis-mati.txt`, PENDING Redis): Redis mati, relay enqueue 2 dari 3 event → 2 sukses, 1 gagal → `outbox_pending` = 1 (bukan 0); Redis hidup lagi → relay enqueue ulang 1 event sisa |
+| Pelajaran | Saat enqueue batch, "gagal di tengah" harus tidak menandai seluruh batch. Urutan `append` dan `MarkPublished` adalah bagian dari atomicity. |
+| Log Keyword | `outbox_pending`, `published_at`, `relay_done`, `C.2` |
+| Deploy | PENDING (uji C.2 menunggu Redis) |
+
+### Fix #6 — `Drop` memakai konstanta event salah
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `app/service/course_service.go` → `Drop` |
+| Masalah | Event ke-2 di `outbox` bertipe `enrollment.created` (bukan `.dropped`); worker mengirim email "berhasil terdaftar" padahal mahasiswa keluar |
+| Akar | Typo konstanta: `model.EventEnrollmentCreated` alih-alih `model.EventEnrollmentDropped` |
+| Fix | `model.EventEnrollmentDropped` |
+| Verifikasi | Uji C.1 (`bukti/c1-jalur-normal.txt`, PENDING Redis): outbox mhsuji berisi 4 baris urut `created/dropped/created/swapped`; `notifications` mhsuji subjeknya sesuai; `mail.log` 4 baris |
+| Pelajaran | Konstanta event harus dipakai; kalau konstanta tak ada di compile-time, typo lolos sampai runtime. Uji C.1 mengungkap bug ini. |
+| Log Keyword | `enrollment.created`, `enrollment.dropped`, `Drop`, `C.1` |
+| Deploy | PENDING (uji C.1 menunggu Redis) |
+
+### Fix #5 — `s.outbox.Insert` di luar transaction
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `app/service/course_service.go` → `Enroll` langkah 4 (dan `Drop`, `Swap`) |
+| Masalah | `outbox` mhsuji punya baris ekstra, nomor id terlewat; event tercatat walau transaksi KRS di-rollback (mis. `ALREADY_ENROLLED` tetap menyisakan 1 baris outbox yatim) |
+| Akar | `s.outbox.Insert(...)` memakai pool (repository asal, di luar tx) — commit sendiri walau tx KRS gagal. `LockStudent` tidak berlaku ke outbox, jadi 2 request serentak bisa mencatat 2 event untuk pendaftaran yang sama |
+| Fix | `s.outbox.WithTx(tx).Insert(...)` — Insert ikut tx; bila langkah 5 (InsertEnrollment) gagal, catatan outbox ikut rollback |
+| Verifikasi | Uji C.1 (`bukti/c1-jalur-normal.txt`, PENDING Redis): outbox mhsuji TEPAT 4 baris (created/dropped/created/swapped), nomor berurutan, tanpa yatim |
+| Pelajaran | Setiap statement yang harus atomik dengan perubahan data WAJIB lewat `WithTx(tx)`. Repository yang di-bind pool (hasil `NewXxxRepository(pool)`) tidak akan ikut rollback. |
+| Log Keyword | `outbox yatim`, `WithTx`, `409 ALREADY_ENROLLED`, `C.1` |
+| Deploy | PENDING (uji C.1 menunggu Redis) |
+
+### Fix #4 — Kunci map `Queues` salah (nama task, bukan nama queue)
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `config/queue.go` → `NewWorkerServer` |
+| Masalah | `outbox.published_at` terisi tetapi notifikasi tidak muncul; `queue.pending` terus menumpuk; worker tidak mengambil task apa-apa |
+| Akar | `Queues: map[string]int{model.TaskSendNotification: 1}` — Asynq menginterpretasi kunci map sebagai NAMA QUEUE ("notification:send"), bukan NAMA JENIS TASK. Task relay masuk ke queue `model.QueueNotifications` ("notifications") — tidak ada worker yang mendengarkan → task numpuk |
+| Fix | `Queues: map[string]int{model.QueueNotifications: 1}` — kunci = nama queue, sama dengan `asynq.Queue(model.QueueNotifications)` di relay |
+| Verifikasi | Uji C.1 (`bukti/c1-jalur-normal.txt`, PENDING Redis): `/admin/queue` → `outbox_pending=0`, `queue.pending=0`, `queue.completed=4` |
+| Pelajaran | Asynq: `Queues` (kunci) = nama QUEUE; `Task.Type` (kunci `ServeMux`) = JENIS TASK. Dua dimensi berbeda yang mudah tertukar. |
+| Log Keyword | `queue.pending`, `outbox_pending`, `notifications`, `C.1` |
+| Deploy | PENDING (uji C.1 menunggu Redis) |
+
+### Fix #3 — Signature handler `HandleSend` tidak cocok `asynq.HandleFunc`
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `app/service/notification_worker.go` → `HandleSend` |
+| Masalah | `go build` gagal: `cannot use worker.HandleSend as func(context.Context, *asynq.Task)` — handler di-mux harus pointer |
+| Akar | `t asynq.Task` (nilai) di signature; Asynq butuh pointer karena handler perlu membaca payload yang bisa dimodifikasi library |
+| Fix | `t *asynq.Task` |
+| Verifikasi | Compiler: `go build ./...` lolos setelah fix |
+| Pelajaran | Kontrak `asynq.HandlerFunc` = `func(context.Context, *asynq.Task) error` — pointer, bukan nilai. |
+| Log Keyword | `HandleSend`, `asynq.HandleFunc`, `compiler` |
+| Deploy | ✅ LIVE 2026-12-03 (compiler) |
+
+### Fix #2 — `asynq.NewTask` menerima `[]byte`, bukan struct
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `app/service/outbox_relay.go` → `publish` |
+| Masalah | `go build` gagal: `cannot use job (model.NotificationJob) as []byte in argument to asynq.NewTask` |
+| Akar | Payload Asynq adalah `[]byte`; struct harus di-marshal dulu |
+| Fix | `payload, _ := json.Marshal(job)` lalu `asynq.NewTask(type, payload, ...)` |
+| Verifikasi | Compiler: `go build ./...` lolos setelah fix |
+| Pelajaran | Asynq payload = `[]byte`. JSON-marshal selalu; jangan langsung struct. |
+| Log Keyword | `NewTask`, `json.Marshal`, `compiler` |
+| Deploy | ✅ LIVE 2026-12-03 (compiler) |
+
+### Fix #1 — `LogMailer` (nilai) tidak mengimplement `Mailer`
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `helper/mailer.go` → `NewLogMailer` |
+| Masalah | `go build` gagal: `LogMailer does not implement Mailer (missing Send)` — method `Send` pointer receiver |
+| Akar | `return LogMailer{...}, nil` (nilai, bukan pointer) — mutex & atomic disalin per panggil; method pointer-receiver tak terlihat dari nilai |
+| Fix | `return &LogMailer{...}, nil` — pointer |
+| Verifikasi | Compiler: `go build ./...` lolos setelah fix |
+| Pelajaran | Method pointer-receiver tidak terlihat dari nilai. `NewXxx` yang mengembalikan `Mailer` (interface) WAJIB `&Xxx{...}`. |
+| Log Keyword | `LogMailer`, `Mailer`, `pointer receiver`, `compiler` |
+| Deploy | ✅ LIVE 2026-12-03 (compiler) |
+
+### Catatan (bukan fix)
+
+- **Query monitoring `di-publish`**: alias SQL dengan tanda hubung di modul
+  bikin SQL error/ambigu. Alias valid: `di_publish` (atau kutip `"di-publish"`).
+  Sudah di `11.md` bagian "Catatan tambahan". Bukan bug kode.

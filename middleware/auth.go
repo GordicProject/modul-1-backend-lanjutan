@@ -84,3 +84,59 @@ func LoginRateLimiter() fiber.Handler {
 		},
 	})
 }
+
+// RegisterRateLimiter membatasi pendaftaran akun per alamat IP.
+// 3 request per menit — mencegah penyerang membanjiri server dengan
+// akun palsu (resource exhaustion + spam).
+func RegisterRateLimiter() fiber.Handler {
+	return limiter.New(limiter.Config{
+		Max:        3,
+		Expiration: 1 * time.Minute,
+		KeyGenerator: func(c *fiber.Ctx) string {
+			return c.IP()
+		},
+		LimitReached: func(c *fiber.Ctx) error {
+			c.Set("Retry-After", "60")
+			return helper.TooManyRequests(
+				"terlalu banyak pendaftaran, coba lagi dalam satu menit")
+		},
+	})
+}
+
+// RefreshRateLimiter membatasi refresh token per alamat IP.
+// 20 request per menit — refresh token dirancang untuk dipanggil
+// berkala oleh satu klien; angka jauh di atas ambang berarti ada
+// upaya abuse atau brute-force token.
+func RefreshRateLimiter() fiber.Handler {
+	return limiter.New(limiter.Config{
+		Max:        20,
+		Expiration: 1 * time.Minute,
+		KeyGenerator: func(c *fiber.Ctx) string {
+			return c.IP()
+		},
+		LimitReached: func(c *fiber.Ctx) error {
+			c.Set("Retry-After", "60")
+			return helper.TooManyRequests(
+				"terlalu banyak permintaan refresh, coba lagi dalam satu menit")
+		},
+	})
+}
+
+// GlobalRateLimiter membatasi seluruh request API per alamat IP.
+// 100 request per menit — jaring pengaman terakhir agar satu IP yang
+// membanjiri endpoint tidak menghabiskan sumber daya server.
+// Dipasang global (sebelum route) agar mencakup semua endpoint.
+func GlobalRateLimiter() fiber.Handler {
+	return limiter.New(limiter.Config{
+		Max:        100,
+		Expiration: 1 * time.Minute,
+		KeyGenerator: func(c *fiber.Ctx) string {
+			return c.IP()
+		},
+		LimitReached: func(c *fiber.Ctx) error {
+			c.Set("Retry-After", "60")
+			return helper.TooManyRequests(
+				"terlalu banyak permintaan, coba lagi dalam satu menit")
+		},
+	})
+}

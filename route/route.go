@@ -30,6 +30,12 @@ type Dependencies struct {
 
 // Register memetakan URL ke method pada service.
 func Register(app *fiber.App, deps Dependencies) {
+	// Global rate limiter: 100 request/menit per IP untuk SELURUH
+	// endpoint. Dipasang sebelum route agar mencakup semua path.
+	// Ini jaring pengaman terakhir — limit spesifik per-endpoint
+	// (login, register, refresh) bekerja lebih ketat di atasnya.
+	app.Use(middleware.GlobalRateLimiter())
+
 	app.Get("/", func(c *fiber.Ctx) error {
 		return c.SendString("Hello, World!")
 	})
@@ -43,9 +49,9 @@ func Register(app *fiber.App, deps Dependencies) {
 	// RequireJSON dipasang agar POST /auth/* hanya menerima body JSON;
 	// GET /auth/me tak bermasalah (method dengan body saja dicek).
 	auth := api.Group("/auth", middleware.RequireJSON)
-	auth.Post("/register", deps.AuthService.Register)
+	auth.Post("/register", middleware.RegisterRateLimiter(), deps.AuthService.Register)
 	auth.Post("/login", middleware.LoginRateLimiter(), deps.AuthService.Login)
-	auth.Post("/refresh", deps.AuthService.Refresh)
+	auth.Post("/refresh", middleware.RefreshRateLimiter(), deps.AuthService.Refresh)
 	auth.Post("/logout", deps.AuthService.Logout)
 	// /me wajib memakai access token — middleware.RequireAuth
 	// memeriksa JWT dan menyimpan identitas di Locals.

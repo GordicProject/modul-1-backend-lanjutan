@@ -284,6 +284,8 @@ func main() {
 		runCredits()
 	case "swap":
 		runSwap()
+	case "state":
+		runState()
 	case "supervisor":
 		runSupervisor()
 	case "supswap":
@@ -415,6 +417,117 @@ func runSwap() {
 	fmt.Println(" ", c2)
 	ok := tally["200 OK"]
 	verdictSwap(ok, elapsed)
+	fmt.Printf("  waktu total: %.2fs\n", elapsed.Seconds())
+}
+
+// C.4/C.6: uji transisi state — drop & swap berlawanan arah.
+//
+// Setup:
+//   - mhs01..05 di IF101 (id 1), mhs06..10 di IF102 (id 2)
+//   - mhs11..15 di IF101, mhs16..20 di IF102
+//
+// 40 request serentak:
+//   - mhs01..05:  DROP dari IF101   (DELETE /enrollments?course_id=1)
+//   - mhs06..10:  SWAP IF102→IF101  (POST /enrollments/swap)
+//   - mhs11..15:  SWAP IF101→IF102  (POST /enrollments/swap)
+//   - mhs16..20:  DROP dari IF102   (DELETE /enrollments?course_id=2)
+//
+// Diharapkan: semua 200 OK, 0 deadlock, IF101 & IF102 KONSISTEN, < 1 detik.
+func runState() {
+	resetCourses()
+
+	// Seed pre-state:
+	//   mhs01..05  -> IF101
+	//   mhs06..10  -> IF102
+	//   mhs11..15  -> IF101
+	//   mhs16..20  -> IF102
+	if out := psqlQuery(`
+		INSERT INTO enrollments (course_id, user_id)
+		SELECT 1, u.id FROM users u
+		WHERE (u.username >= 'mhs01' AND u.username <= 'mhs05')
+		   OR (u.username >= 'mhs11' AND u.username <= 'mhs15')
+	`); strings.Contains(out, "err") {
+		fmt.Println("  (seed IF101 gagal:", out, ")")
+	}
+	if out := psqlQuery(`
+		INSERT INTO enrollments (course_id, user_id)
+		SELECT 2, u.id FROM users u
+		WHERE (u.username >= 'mhs06' AND u.username <= 'mhs10')
+		   OR (u.username >= 'mhs16' AND u.username <= 'mhs20')
+	`); strings.Contains(out, "err") {
+		fmt.Println("  (seed IF102 gagal:", out, ")")
+	}
+	// Sync enrolled_count dari baris nyata.
+	psqlQuery(`UPDATE courses SET enrolled_count = (
+		SELECT COUNT(*) FROM enrollments e WHERE e.course_id = courses.id)`)
+
+	// Quota IF101/IF102 cukup besar (minimal 20) agar swap tidak kena kuota.
+	psqlQuery(`UPDATE courses SET quota = GREATEST(quota, 25) WHERE id IN (1,2)`)
+
+	users, _ := loadStudents(20)
+	tokens := makeTokens(users)
+
+	type job struct {
+		student int
+		action  string // "drop101","drop102","swap12","swap21"
+	}
+	jobs := make([]job, 0, 40)
+	for i := 0; i < 5; i++ {
+		jobs = append(jobs, job{1 + i,  "drop101"})
+		jobs = append(jobs, job{6 + i,  "drop102"})
+		jobs = append(jobs, job{11 + i, "swap12"})
+		jobs = append(jobs, job{16 + i, "swap21"})
+	}
+
+	type swapReq struct {
+		FromCourseID int `json:"from_course_id"`
+		ToCourseID   int `json:"to_course_id"`
+	}
+
+	t0 := time.Now()
+	tally := fire(len(jobs), func(i int) string {
+		j := jobs[i]
+		switch j.action {
+		case "drop101":
+			r := doReq("DELETE", fmt.Sprintf("%s/enrollments?course_id=%d", *apiBase, if101ID), tokens[j.student-1], nil)
+			return resultLabel(r)
+		case "drop102":
+			r := doReq("DELETE", fmt.Sprintf("%s/enrollments?course_id=%d", *apiBase, if102ID), tokens[j.student-1], nil)
+			return resultLabel(r)
+		case "swap12":
+			body := swapReq{FromCourseID: if101ID, ToCourseID: if102ID}
+			r := doReq("POST", fmt.Sprintf("%s/enrollments/swap", *apiBase), tokens[j.student-1], body)
+			return resultLabel(r)
+		case "swap21":
+			body := swapReq{FromCourseID: if102ID, ToCourseID: if101ID}
+			r := doReq("POST", fmt.Sprintf("%s/enrollments/swap", *apiBase), tokens[j.student-1], body)
+			return resultLabel(r)
+		}
+		return "UNKNOWN"
+	})
+	elapsed := time.Since(t0)
+
+	fmt.Println("=== MODE: state (drop + swap berlawanan, 40 request) ===")
+	for _, k := range sortedKeys(tally) {
+		fmt.Printf("  %s: %d\n", k, tally[k])
+	}
+	c1 := enrolledConsistency("IF101")
+	c2 := enrolledConsistency("IF102")
+	fmt.Println(" ", c1)
+	fmt.Println(" ", c2)
+	ok := tally["200 OK"]
+	deadlock := 0
+	for k, v := range tally {
+		if strings.Contains(k, "deadline") || strings.Contains(k, "40P01") {
+			deadlock += v
+		}
+	}
+	v := "KONSISTEN"
+	if ok != 20 || deadlock > 0 || !strings.Contains(c1, "KONSISTEN") || !strings.Contains(c2, "KONSISTEN") {
+		v = "TIDAK KONSISTEN"
+	}
+	fmt.Printf("  VERDICT: %s (200 OK=%d/20, deadlock=%d, <1s=%v)\n",
+		v, ok, deadlock, elapsed < time.Second)
 	fmt.Printf("  waktu total: %.2fs\n", elapsed.Seconds())
 }
 

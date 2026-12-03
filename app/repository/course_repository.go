@@ -43,6 +43,9 @@ type CourseRepository interface {
 	DeleteEnrollment(ctx context.Context, courseID, userID int) error
 	LockCourses(ctx context.Context, ids ...int) error
 	UpdateQuota(ctx context.Context, id, quota, version int) (model.Course, error)
+	// ListEnrolledUserIDs mengembalikan id mahasiswa yang terdaftar di
+	// sebuah kelas. Dipakai fan-out event kuota: satu baris outbox per user.
+	ListEnrolledUserIDs(ctx context.Context, courseID int) ([]int, error)
 }
 
 const courseColumns = `id, code, name, credits, quota, enrolled_count, version, created_at`
@@ -252,4 +255,26 @@ func (r *coursePostgresRepository) UpdateQuota(ctx context.Context, id, quota, v
 		return model.Course{}, ErrQuotaBelowFilled
 	}
 	return model.Course{}, ErrNotFound
+}
+
+// ListEnrolledUserIDs mengembalikan daftar id mahasiswa yang terdaftar di
+// sebuah kelas. Urutan id menaik agar fan-out deterministik. Dipakai
+// CourseService.UpdateQuota untuk mencatat satu baris outbox per user.
+func (r *coursePostgresRepository) ListEnrolledUserIDs(ctx context.Context, courseID int) ([]int, error) {
+	rows, err := r.db.Query(ctx,
+		"SELECT user_id FROM enrollments WHERE course_id = $1 ORDER BY user_id", courseID)
+	if err != nil {
+		return nil, fmt.Errorf("mengambil pendaftar kelas: %w", err)
+	}
+	defer rows.Close()
+
+	ids := []int{}
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("membaca pendaftar: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

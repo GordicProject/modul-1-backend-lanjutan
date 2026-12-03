@@ -37,37 +37,75 @@ func NewNotificationWorker(
 // HandleSend: return error biasa = minta Asynq retry nanti; error yang
 // MEMBUNGKUS asynq.SkipRetry = jangan di-retry (tidak mungkin berhasil).
 // Handler harus IDEMPOTEN (Asynq hanya menjamin at-least-once).
+//
+// Mendukung dua jenis event:
+//   - EnrollmentEvent (created/dropped/swapped): satu task per mahasiswa.
+//   - QuotaEvent (course.quota_changed): satu task per mahasiswa yang
+//     terdaftar di kelas; CourseService mem-fan-out menjadi beberapa
+//     baris outbox, satu per user_id.
+//
+// Kedua-duanya menyimpan user_id di payload. Idempotency key adalah
+// pasangan (outbox_id, user_id) (UNIQUE pada tabel notifications),
+// jadi dua task berbeda boleh mengirim ke user yang sama selama
+// outbox_id-nya berbeda, tetapi task yang sama tidak tercatat dua kali.
 func (w *NotificationWorker) HandleSend(ctx context.Context, t *asynq.Task) error {
 	var job model.NotificationJob
 	if err := json.Unmarshal(t.Payload(), &job); err != nil {
 		return fmt.Errorf("%w: payload task rusak: %v", asynq.SkipRetry, err)
 	}
-	var event model.EnrollmentEvent
-	if err := json.Unmarshal(job.Payload, &event); err != nil {
-		return fmt.Errorf("%w: payload event %d rusak: %v", asynq.SkipRetry, job.OutboxID, err)
-	}
 
-	user, err := w.users.FindByID(ctx, event.UserID)
-	if errors.Is(err, repository.ErrNotFound) {
-		// Akun sudah dihapus. Retry tidak akan memunculkannya.
-		return fmt.Errorf("%w: user %d tidak ditemukan", asynq.SkipRetry, event.UserID)
-	}
-	if err != nil {
-		return err // database bermasalah: layak di-retry
-	}
-
-	msg, err := BuildMessage(job.EventType, event, user)
-	if err != nil {
-		return fmt.Errorf("%w: %v", asynq.SkipRetry, err)
+	// Cabang berdasarkan event_type: unmarshal payload ke struct yang
+	// sesuai, ambil user, bangun pesan. user_id di-ambangkan untuk
+	// Claim setelahnya.
+	var msg model.Message
+	var userID int
+	switch job.EventType {
+	case model.EventCourseQuotaChanged:
+		var qe model.QuotaEvent
+		if err := json.Unmarshal(job.Payload, &qe); err != nil {
+			return fmt.Errorf("%w: payload kuota %d rusak: %v", asynq.SkipRetry, job.OutboxID, err)
+		}
+		userID = qe.UserID
+		user, err := w.users.FindByID(ctx, qe.UserID)
+		if errors.Is(err, repository.ErrNotFound) {
+			// Akun sudah dihapus. Retry tidak akan memunculkannya.
+			return fmt.Errorf("%w: user %d tidak ditemukan", asynq.SkipRetry, qe.UserID)
+		}
+		if err != nil {
+			return err // database bermasalah: layak di-retry
+		}
+		msg = BuildQuotaMessage(qe, user)
+	default:
+		var en model.EnrollmentEvent
+		if err := json.Unmarshal(job.Payload, &en); err != nil {
+			return fmt.Errorf("%w: payload event %d rusak: %v", asynq.SkipRetry, job.OutboxID, err)
+		}
+		userID = en.UserID
+		user, err := w.users.FindByID(ctx, en.UserID)
+		if errors.Is(err, repository.ErrNotFound) {
+			// Akun sudah dihapus. Retry tidak akan memunculkannya.
+			return fmt.Errorf("%w: user %d tidak ditemukan", asynq.SkipRetry, en.UserID)
+		}
+		if err != nil {
+			return err // database bermasalah: layak di-retry
+		}
+		buildMsg, buildErr := BuildMessage(job.EventType, en, user)
+		if buildErr != nil {
+			return fmt.Errorf("%w: %v", asynq.SkipRetry, buildErr)
+		}
+		msg = buildMsg
 	}
 
 	alreadySent := false
-	err = w.tx.WithTxOnce(ctx, func(tx repository.DBTX) error {
+	err := w.tx.WithTxOnce(ctx, func(tx repository.DBTX) error {
 		// Claim dan pengiriman dalam SATU transaction:
 		// - kirim gagal  -> claim ikut batal -> attempt berikutnya masih bisa kirim
 		// - kirim sukses -> claim di-commit  -> attempt berikutnya tidak kirim lagi
+		// ON CONFLICT (outbox_id, user_id) DO NOTHING: dua task berbeda
+		// boleh mengirim ke user yang sama selama outbox_id-nya berbeda
+		// (fan-out event kuota).
 		claimed, err := w.notifications.Claim(ctx, model.Notification{
-			OutboxID: job.OutboxID, UserID: user.ID, Channel: "email",
+			OutboxID: job.OutboxID, UserID: userID, Channel: "email",
 			Subject: msg.Subject, Body: msg.Body,
 		})
 		if err != nil {
@@ -82,7 +120,7 @@ func (w *NotificationWorker) HandleSend(ctx context.Context, t *asynq.Task) erro
 
 	if errors.Is(err, helper.ErrPermanentDelivery) {
 		// SkipRetry harus DIBUNGKUS dengan %w (dicek lewat errors.Is).
-		return fmt.Errorf("%v: %w", asynq.SkipRetry, err)
+		return fmt.Errorf("%w: %v", asynq.SkipRetry, err)
 	}
 	if err != nil {
 		return err
@@ -92,6 +130,7 @@ func (w *NotificationWorker) HandleSend(ctx context.Context, t *asynq.Task) erro
 	w.logger.Info("notification_processed",
 		slog.Int64("outbox_id", job.OutboxID),
 		slog.String("event", job.EventType),
+		slog.Int("user_id", userID),
 		slog.Int("retry", retry),
 		slog.Bool("already_sent", alreadySent))
 	return nil

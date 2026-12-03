@@ -1,0 +1,45 @@
+Kesalahan #2 — notification_worker.go: Claim() di luar WithTx
+
+Uji pengungkap: D.1 (Redis turun, relay enqueue ulang).
+
+Versi SALAH:
+    claimed, err := w.notifications.Claim(ctx, notif)
+    if err != nil { return err }
+    if !claimed { alreadySent = true; return nil }
+    return w.mailer.Send(ctx, msg)
+    // ... lalu WithTx hanya untuk update status
+
+Akibatnya:
+  1. Claim() commit sendiri ke DB -> notification status=processing
+  2. Email kirim -> GAGAL (Redis mati / mailer down)
+  3. Asynq retry task berikutnya
+  4. Claim() dipanggil lagi untuk outbox_id yang sama
+     -> repository.claimNotification mengecek status: sudah "processing"
+     -> return claimed=false
+  5. alreadySent=true -> worker skip kirim -> email TIDAK pernah dikirim
+     padahal outbox.published_at sudah terisi
+
+  Hasil: task diqueue, outbox terpublish, tetapi email hilang.
+  Retry tidak memulihkan karena claim sudah "dimenangkan" oleh
+  kegagalan pertama.
+
+Versi BENAR (sekarang di notification_worker.go baris 64–81):
+    err = w.tx.WithTxOnce(ctx, func(tx repository.DBTX) error {
+        claimed, err := w.notifications.Claim(ctx, model.Notification{...})
+        if err != nil { return err }
+        if !claimed { alreadySent = true; return nil }
+        return w.mailer.Send(ctx, msg)
+    })
+
+  - Claim dan Send di dalam SATU transaction PostgreSQL.
+  - Send gagal -> transaction ROLLBACK -> claim ikut batal ->
+    status kembali "pending" -> attempt berikutnya bisa claim lagi.
+  - Send sukses -> commit -> claim tercatat -> attempt berikutnya
+    melihat status "sent" -> skip (idempoten).
+  - errors.Is(err, helper.ErrPermanentDelivery) tetap dicek setelah
+    WithTxOnce selesai.
+
+Bukti sesudah (uji D.1):
+  4 event mhsuji berhasil dikirim, masing-masing hanya sekali
+  (slog "notification_processed" muncul 4 kali, retry=0).
+  Mail.log berisi tepat 4 baris mhsuji — tidak ada duplikat.

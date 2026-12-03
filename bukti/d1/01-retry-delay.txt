@@ -1,0 +1,41 @@
+Kesalahan #5 — config/queue.go: RetryDelayFunc memakai n langsung (bukan n+1)
+
+Uji pengungkap: C.1 + D.1 (task gagal sementara, retry terlihat di log).
+
+Versi SALAH:
+    RetryDelayFunc: func(n int, err error, t *asynq.Task) time.Duration {
+        return time.Duration(n) * 2 * time.Second
+    }
+
+  n = jumlah retry yang SUDAH terjadi (mulai 0).
+  Dengan rumus di atas:
+    n=0 → 0 detik   (retry pertama langsung, tanpa delay)
+    n=1 → 2 detik
+    n=2 → 4 detik
+    n=3 → 6 detik
+    n=4 → 8 detik
+
+  Total delay = 0+2+4+6+8 = 20 detik untuk 5 retry.
+  Retry pertama terjadi INSTANT setelah gagal — server yang
+  down sesaat akan kebanjiran request sebelum sempat pulih.
+  Pola backoff yang benar harus MEMULAI dari delay positif.
+
+Versi BENAR (config/queue.go baris 42–45):
+    RetryDelayFunc: func(n int, err error, t *asynq.Task) time.Duration {
+        return time.Duration((n+1)*2) * time.Second
+    }
+
+    n=0 → 2 detik
+    n=1 → 4 detik
+    n=2 → 6 detik
+    n=3 → 8 detik
+    n=4 → 10 detik
+
+  Total delay = 2+4+6+8+10 = 30 detik untuk 5 retry.
+  Setiap retry makin jauh dari kegagalan sebelumnya, memberi
+  waktu sistem untuk pulih.
+
+Bukti sesudah:
+  Log asynq "task_failed" + "retrying task" menunjukkan delay
+  2, 4, 6, 8, 10 detik secara berurutan untuk task yang gagal
+  sementara (mailer down, DB busy, dsb).

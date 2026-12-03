@@ -276,9 +276,22 @@ func (s *CourseService) Swap(c *fiber.Ctx) error {
 
 // ---------- PATCH /courses/:id ----------
 //
-// Satu pernyataan UPDATE saja, sehingga tidak perlu WithTx: setiap
-// pernyataan tunggal di PostgreSQL sudah atomik. Kebenaran di sini
-// dijaga optimistic locking (version), bukan kunci.
+// UPDATE + fan-out event kuota dalam SATU transaction:
+//
+//  1. UpdateQuota — optimistic locking (version) memastikan hanya satu
+//     admin yang menang; UPDATE gagal bila version sudah berubah.
+//  2. ListEnrolledUserIDs — ambil semua user_id pendaftar kelas ini.
+//  3. Fan-out: satu baris outbox per user_id, event type
+//     EventCourseQuotaChanged, payload = QuotaEvent{user_id, course_id,
+//     course_code, course_name, old_quota, new_quota}.
+//
+// Fan-out tidak menambah data baru di kelas — hanya mencatat event.
+// Jika fan-out gagal, seluruh transaction (termasuk UPDATE) di-rollback
+// sehingga tidak ada state setengah (kuota berubah tapi event hilang).
+//
+// Worker queue kemudian mengambil baris-baris outbox ini; karena idempotency
+// key adalah pasangan (outbox_id, user_id), dua task berbeda boleh mengirim
+// ke user yang sama selama outbox_id-nya berbeda — satu task per user.
 func (s *CourseService) UpdateQuota(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -294,7 +307,45 @@ func (s *CourseService) UpdateQuota(c *fiber.Ctx) error {
 	if errs := helper.ValidateStruct(req); errs != nil {
 		return helper.Validation(errs)
 	}
-	updated, err := s.courses.UpdateQuota(ctx, id, req.Quota, req.Version)
+
+	var updated model.Course
+	err := s.tx.WithTx(ctx, func(tx repository.DBTX) error {
+		repo := s.courses.WithTx(tx)
+
+		// Simpan old quota SEBELUM update untuk payload event.
+		current, err := repo.FindByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		oldQuota := current.Quota
+
+		// 1. Optimistic lock UPDATE.
+		updated, err = repo.UpdateQuota(ctx, id, req.Quota, req.Version)
+		if err != nil {
+			return err
+		}
+
+		// 2. Ambil semua user pendaftar.
+		userIDs, err := repo.ListEnrolledUserIDs(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		// 3. Fan-out: satu baris outbox per user.
+		for _, uid := range userIDs {
+			if err := s.outbox.WithTx(tx).Insert(ctx, model.EventCourseQuotaChanged, model.QuotaEvent{
+				UserID:     uid,
+				CourseID:   id,
+				CourseCode: updated.Code,
+				CourseName: updated.Name,
+				OldQuota:   oldQuota,
+				NewQuota:   updated.Quota,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return translateCourseError(err)
 	}

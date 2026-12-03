@@ -9,7 +9,7 @@ import (
 
 var errUnknownEvent = errors.New("jenis event tidak dikenal")
 
-// BuildMessage menyusun pesan dari sebuah event. Fungsi murni (mudah diuji).
+// BuildMessage menyusun pesan dari sebuah event KRS. Fungsi murni (mudah diuji).
 func BuildMessage(eventType string, e model.EnrollmentEvent, user model.User) (model.Message, error) {
 	course := e.CourseCode + " " + e.CourseName
 	var subject, body string
@@ -29,4 +29,24 @@ func BuildMessage(eventType string, e model.EnrollmentEvent, user model.User) (m
 		return model.Message{}, fmt.Errorf("%w: %q", errUnknownEvent, eventType)
 	}
 	return model.Message{To: user.Email, Subject: subject, Body: body}, nil
+}
+
+// BuildQuotaMessage menyusun pesan dari event "kuota kelas berubah". Dipakai
+// NotificationWorker untuk event jenis EventCourseQuotaChanged.
+//
+// Kursi bertambah: pesan "kuota dinaikkan" (baik-baik saja, bisa daftar).
+// Kursi berkurang: pesan "kuota diturunkan" (hati-hati, mungkin kelas penuh).
+func BuildQuotaMessage(e model.QuotaEvent, user model.User) model.Message {
+	course := e.CourseCode + " " + e.CourseName
+	var subject, body string
+	if e.NewQuota >= e.OldQuota {
+		subject = "KRS: kuota " + e.CourseCode + " dinaikkan"
+		body = fmt.Sprintf("Halo %s, kuota kelas %s naik dari %d menjadi %d. Sekarang lebih longgar untuk mendaftar.",
+			user.Username, course, e.OldQuota, e.NewQuota)
+	} else {
+		subject = "KRS: kuota " + e.CourseCode + " diturunkan"
+		body = fmt.Sprintf("Halo %s, kuota kelas %s turun dari %d menjadi %d. Pastikan Anda masih terdaftar bila ingin mengikuti kelas ini.",
+			user.Username, course, e.OldQuota, e.NewQuota)
+	}
+	return model.Message{To: user.Email, Subject: subject, Body: body}
 }

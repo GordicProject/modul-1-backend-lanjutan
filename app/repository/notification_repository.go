@@ -29,17 +29,24 @@ func (r *notificationPostgresRepository) WithTx(tx DBTX) NotificationRepository 
 	return &notificationPostgresRepository{db: tx}
 }
 
-// Claim memakai ON CONFLICT DO NOTHING, bukan "SELECT dulu lalu INSERT"
-// (check-then-act, kalah oleh konkurensi: Modul 9). Bila worker lain memegang
-// baris dengan outbox_id sama tetapi belum commit, pernyataan ini MENUNGGU
-// sampai worker itu selesai — lalu melewatinya bila commit, atau melanjutkan
-// bila rollback.
+// Claim memakai ON CONFLICT (outbox_id, user_id) DO NOTHING — idempotency
+// key adalah PASANGAN (outbox_id, user_id), bukan outbox_id tunggal.
+// Maksudnya:
+//   - event KRS (per mahasiswa): satu task -> satu pasangan -> klaim satu kali
+//   - event kuota (fan-out): satu baris outbox per mahasiswa -> satu task
+//     per pasangan -> klaim satu kali untuk PASANGAN itu, tidak untuk
+//     outbox_id secara keseluruhan
+//
+// (check-then-act, kalah oleh konkurensi: Modul 9) Bila worker lain memegang
+// baris dengan pasangan (outbox_id, user_id) yang sama tetapi belum commit,
+// pernyataan ini MENUNGGU sampai worker itu selesai — lalu melewatinya bila
+// commit, atau melanjutkan bila rollback.
 func (r *notificationPostgresRepository) Claim(ctx context.Context, n model.Notification) (bool, error) {
 	var id int64
 	err := r.db.QueryRow(ctx, `
 		INSERT INTO notifications (outbox_id, user_id, channel, subject, body)
 		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (outbox_id) DO NOTHING
+		ON CONFLICT (outbox_id, user_id) DO NOTHING
 		RETURNING id`,
 		n.OutboxID, n.UserID, n.Channel, n.Subject, n.Body).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -11,6 +11,10 @@ const (
 	EventEnrollmentCreated = "enrollment.created"
 	EventEnrollmentDropped = "enrollment.dropped"
 	EventEnrollmentSwapped = "enrollment.swapped"
+	// EventCourseQuotaChanged: satu event per mahasiswa yang sedang
+	// terdaftar di kelas; CourseService mem-fan-out menjadi beberapa
+	// baris outbox dengan user_id berbeda di payload.
+	EventCourseQuotaChanged = "course.quota_changed"
 )
 
 // TaskSendNotification = JENIS task (task type): dipakai worker memilih handler.
@@ -30,6 +34,19 @@ type EnrollmentEvent struct {
 	CourseName     string `json:"course_name"`
 	FromCourseCode string `json:"from_course_code,omitempty"`
 	FromCourseName string `json:"from_course_name,omitempty"`
+}
+
+// QuotaEvent adalah event "kuota kelas berubah". CourseService mem-fan-out
+// menjadi satu baris outbox per mahasiswa yang terdaftar, sehingga satu
+// perubahan kuota dapat mengirim banyak notifikasi yang TIDAK saling
+// bergantung. Payload membawa user_id supaya worker tahu siapa penerimanya.
+type QuotaEvent struct {
+	UserID     int    `json:"user_id"`
+	CourseID   int    `json:"course_id"`
+	CourseCode string `json:"course_code"`
+	CourseName string `json:"course_name"`
+	OldQuota   int    `json:"old_quota"`
+	NewQuota   int    `json:"new_quota"`
 }
 
 // OutboxEvent adalah satu baris tabel outbox.

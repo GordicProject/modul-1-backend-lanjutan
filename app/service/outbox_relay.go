@@ -86,11 +86,12 @@ func (r *OutboxRelay) RelayOnce(ctx context.Context) (int, error) {
 			// Berhenti pada kegagalan pertama. Bila Redis mati, event
 			// berikutnya pun gagal. Yang belum di-publish tetap NULL dan
 			// diambil lagi pada putaran berikutnya.
-			ids = append(ids, e.ID)
 			if err := r.publish(ctx, e); err != nil {
 				enqueueErr = err
 				break
 			}
+			// Hanya event yang SUDAH berhasil di-enqueue yang ditandai.
+			ids = append(ids, e.ID)
 		}
 
 		if err := repo.MarkPublished(ctx, ids); err != nil {

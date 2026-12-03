@@ -1,0 +1,36 @@
+Kesalahan #1 — notification_worker.go: format string fmt.Errorf untuk SkipRetry
+
+Uji pengungkap: C.1 + D.1.
+
+Versi SALAH:
+    return fmt.Errorf("%v: %w", asynq.SkipRetry, err)
+    // atau:
+    return fmt.Errorf("%v: payload task rusak: %v", asynq.SkipRetry, err)
+
+Akibatnya:
+  Asynq mengecek error dengan errors.Is(err, asynq.SkipRetry).
+  Format "%v: %w" membuat string error menjadi:
+    "asynq: skip retry: <pesan asli>"
+  asynq.SkipRetry TIDAK termasuk dalam rantai error, sehingga
+  errors.Is(err, asynq.SkipRetry) return FALSE.
+  Asynq mengira retry masih mungkin -> task di-retry 5 kali
+  padahal seharusnya langsung dibuang ke failed queue.
+
+  Dampak nyata:
+  - User dihapus: task di-retry 5x selama ±22 detik
+    (2+4+6+8+10 detik), lalu baru masuk failed queue.
+  - Payload korup: sama — 5 retry yang sia-sia.
+  - queue.failed bertambah untuk kasus yang sebenarnya permanen.
+
+Versi BENAR (notification_worker.go baris 83–86):
+    return fmt.Errorf("%w: %v", asynq.SkipRetry, err)
+
+  "%w" pada posisi pertama memastikan asynq.SkipRetry masuk ke
+  rantai error. errors.Is(err, asynq.SkipRetry) return TRUE.
+  Asynq langsung memarkah task failed tanpa retry.
+
+Bukti sesudah:
+  - Uji E1 (user dihapus): task langsung masuk failed, retry=0
+    (log slog "task_failed" muncul sekali dengan attempt 1/6).
+  - Uji E2 (payload korup): task langsung failed, tidak di-retry.
+  - queue.failed = 2 baris (satu per kasus, bukan 5x retry).

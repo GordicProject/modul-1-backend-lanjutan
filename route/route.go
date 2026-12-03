@@ -19,12 +19,13 @@ import (
 // Dipusatkan di struct agar menambah service tidak berarti menambah
 // argumen Register satu per satu.
 type Dependencies struct {
-	Pool           *pgxpool.Pool
-	JWT            *helper.JWTManager
-	StudentService *service.StudentService
-	AuthService    *service.AuthService
-	AdminService   *service.AdminService
-	CourseService  *service.CourseService
+	Pool              *pgxpool.Pool
+	JWT               *helper.JWTManager
+	StudentService    *service.StudentService
+	AuthService       *service.AuthService
+	AdminService      *service.AdminService
+	CourseService     *service.CourseService
+	SupervisorService *service.SupervisorService
 }
 
 // Register memetakan URL ke method pada service.
@@ -95,6 +96,20 @@ func Register(app *fiber.App, deps Dependencies) {
 		middleware.RequireAuth(deps.JWT),
 		middleware.RequireRole("admin"),
 		deps.CourseService.UpdateQuota)
+
+	// --- D.2: pembimbing tugas akhir ---
+	// Seluruh endpoint admin-only. "/switch" didaftarkan SEBELUM "/:id"
+	// (Fiber mencocokkan sesuai urutan); keduanya beda panjang segmen
+	// sehingga sebenarnya tak bentrok, tapi urutan ini menjaga aturan
+	// yang sama dengan grup /courses di atas.
+	supervisors := api.Group("/supervisors",
+		middleware.RequireAuth(deps.JWT),
+		middleware.RequireRole("admin"),
+		middleware.RequireJSON)
+	supervisors.Get("/:id", deps.SupervisorService.Get)
+	supervisors.Post("/switch", deps.SupervisorService.Switch)
+	supervisors.Post("/:id/assign", deps.SupervisorService.Assign)
+	supervisors.Patch("/:id", deps.SupervisorService.UpdateQuota)
 
 	// --- modul 6: authorization (role-based) ---
 	// Urutan middleware penting: RequireAuth TERLEBIH DULU

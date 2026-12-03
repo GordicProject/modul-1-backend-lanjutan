@@ -71,6 +71,10 @@ func main() {
 	txManager := repository.NewTxManager(pool)
 	courseService := service.NewCourseService(courseRepository, txManager)
 
+	// D.2: pembimbing tugas akhir (quota + relasi bimbingan).
+	supervisorRepository := repository.NewSupervisorRepository(pool)
+	supervisorService := service.NewSupervisorService(supervisorRepository, txManager)
+
 	// 5. Aplikasi
 	app := config.NewApp(logger, route.Dependencies{
 		Pool:           pool,
@@ -79,6 +83,7 @@ func main() {
 		AuthService:    authService,
 		AdminService:   adminService,
 		CourseService:  courseService,
+		SupervisorService: supervisorService,
 	})
 	port := config.GetEnv("APP_PORT", "8081")
 

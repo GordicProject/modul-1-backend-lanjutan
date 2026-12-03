@@ -1,0 +1,516 @@
+// Alat uji beban modul 9: 60 mahasiswa (akun mhsNNN) menyerang endpoint
+// kelas secara serentak. Token JWT dibuat sendiri dari JWT_SECRET —
+// akun mhsNNN memakai password '!' sehingga tidak bisa login lewat API.
+//
+// Mode:
+//
+//	-mode crowd       60 mahasiswa berebut IF399 (kuota 5)
+//	-mode credits     10 mahasiswa x 12 kelas 3 SKS (batas 24 SKS)
+//	-mode swap        20 pasang pindah kelas IF101 <-> IF102 berlawanan arah
+//	-mode supervisor   30 mahasiswa serentak assign ke sup01 (kuota 3)
+//
+// Mode supervisor memakai admin token (-admin-token) dan me-reset
+// supervisions + counter sebelum tiap run (-no-reset untuk matikan).
+// Diharapkan: 200 OK 3, 409 SUPERVISOR_FULL 27, < 1 detik.
+//
+// Jalankan dengan server hidup:  go run ./tools/loadtest -mode crowd
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"api-students/app/model"
+	"api-students/helper"
+)
+
+const (
+	baseURL = "http://localhost:8081/api/v1"
+	if399ID = 13 // IF399: Kelas Rebutan (kuota 5)
+	if101ID = 1  // IF101
+	if102ID = 2  // IF102
+)
+
+var (
+	jwtSecret = flag.String("secret", "", "JWT_SECRET (wajib; jangan commit secret ini)")
+	apiBase   = flag.String("base", baseURL, "base URL API")
+	mode      = flag.String("mode", "crowd", "crowd | credits | swap | supervisor")
+	parallel  = flag.Int("parallel", 1, "jumlah batch (untuk crowd)")
+	adminTok  = flag.String("admin-token", "", "admin JWT untuk mode supervisor (default: generate dari -secret)")
+	noReset   = flag.Bool("no-reset", false, "mode supervisor: jangan reset supervisions sebelum run")
+)
+
+const (
+	supID      = 1 // sup01, kuota 3
+	supStudents = 30
+)
+
+// ---------- token ----------
+
+// loadJWTSecret membaca .env bila flag -secret kosong (khusus development).
+func loadJWTSecret() string {
+	if *jwtSecret != "" {
+		return *jwtSecret
+	}
+	data, err := os.ReadFile(".env")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gagal membaca .env:", err)
+		os.Exit(1)
+	}
+	re := regexp.MustCompile(`(?m)^JWT_SECRET=(.+)$`)
+	if m := re.FindStringSubmatch(string(data)); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	fmt.Fprintln(os.Stderr, "JWT_SECRET tidak ditemukan di .env")
+	os.Exit(1)
+	return ""
+}
+
+func makeTokens(users []model.User) []string {
+	secret := loadJWTSecret()
+	m := helper.NewJWTManager(secret, "praktikum-backend", 30*time.Minute)
+	tokens := make([]string, len(users))
+	for i, u := range users {
+		tok, err := m.GenerateAccess(u)
+		if err != nil {
+			panic(err)
+		}
+		tokens[i] = tok
+	}
+	return tokens
+}
+
+// studentsNN membuat daftar akun mhsNNN + token.
+func loadStudents(count int) ([]model.User, []string) {
+	users := make([]model.User, count)
+	for i := 1; i <= count; i++ {
+		users[i-1] = model.User{
+			// mhs001 -> id 11 (seed setelah id 1-10), mhsNNN -> id 10+NNN
+			ID:       10 + i,
+			Username: fmt.Sprintf("mhs%03d", i),
+			Role:     "user",
+		}
+	}
+	return users, nil
+}
+
+// ---------- fire (E2: chan<- send-only) ----------
+
+// fire menjalankan n pekerjaan secara serentak dan menghitung hasilnya.
+// Setiap goroutine menunggu di depan "gerbang" start yang sama; gerbang
+// dibuka setelah SELURUH goroutine siap, sehingga request benar-benar
+// berangkat hampir bersamaan.
+func fire(n int, job func(i int) string) map[string]int {
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	results := make(chan string, n)
+
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int, out chan<- string) {
+			defer wg.Done()
+			<-start
+			out <- job(i)
+		}(i, results)
+	}
+	close(start) // buka gerbang
+	wg.Wait()    // tunggu SEMUA goroutine selesai
+	close(results)
+
+	tally := map[string]int{}
+	for r := range results {
+		tally[r]++
+	}
+	return tally
+}
+
+// ---------- request HTTP ----------
+
+type apiResult struct {
+	status int
+	body   []byte
+}
+
+func doReq(method, url, token string, body any) apiResult {
+	client := &http.Client{Timeout: 30 * time.Second}
+	var rd *strings.Reader
+	if body != nil {
+		data, _ := json.Marshal(body)
+		rd = strings.NewReader(string(data))
+	} else {
+		rd = strings.NewReader("")
+	}
+	req, err := http.NewRequest(method, url, rd)
+	if err != nil {
+		return apiResult{status: 0, body: []byte(err.Error())}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return apiResult{status: 0, body: []byte(err.Error())}
+	}
+	defer resp.Body.Close()
+	data, _ := readAll(resp)
+	return apiResult{status: resp.StatusCode, body: data}
+}
+
+func readAll(r *http.Response) ([]byte, error) {
+	buf := make([]byte, 4096)
+	n, err := r.Body.Read(buf)
+	for {
+		if err != nil {
+			return buf[:n], nil
+		}
+		n, err = r.Body.Read(buf[n:])
+	}
+}
+
+// parseCode mengekstrak "code" dari body JSON error.
+func parseCode(body []byte) string {
+	var v struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(body, &v); err == nil && v.Code != "" {
+		return v.Code
+	}
+	return ""
+}
+
+func resultLabel(r apiResult) string {
+	if r.status == 0 {
+		return "ERROR: " + string(r.body)
+	}
+	if r.status >= 200 && r.status < 300 {
+		return fmt.Sprintf("%d OK", r.status)
+	}
+	code := parseCode(r.body)
+	if code != "" {
+		return fmt.Sprintf("%d %s", r.status, code)
+	}
+	return fmt.Sprintf("%d", r.status)
+}
+
+// ---------- db check ----------
+
+// psqlQuery menjalankan satu query via pgx (bukan CLI psql) supaya
+// tidak bergantung pada prompt password interaktif. Kredensial diambil
+// dari env sama dengan server (DB_HOST/PORT/USER/PASSWORD/NAME).
+func psqlQuery(query string) string {
+	host := envOr("DB_HOST", "localhost")
+	port := envOr("DB_PORT", "5432")
+	user := envOr("DB_USER", "postgres")
+	pass := envOr("DB_PASSWORD", "")
+	name := envOr("DB_NAME", "praktikum_backend")
+	dsn := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, pass, host, port, name)
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return fmt.Sprintf("cfg err: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return fmt.Sprintf("conn err: %v", err)
+	}
+	defer conn.Close(ctx)
+	rows, err := conn.Query(ctx, query)
+	if err != nil {
+		return fmt.Sprintf("query err: %v", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		vals, err := rows.Values()
+		if err != nil {
+			return fmt.Sprintf("row err: %v", err)
+		}
+		parts := make([]string, len(vals))
+		for i, v := range vals {
+			parts[i] = fmt.Sprintf("%v", v)
+		}
+		out = append(out, strings.Join(parts, "|"))
+	}
+	return strings.Join(out, "\n")
+}
+
+// envOr membaca env dengan default.
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	// fallback: baca dari .env
+	data, err := os.ReadFile(".env")
+	if err == nil {
+		re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(k) + `=(.+)$`)
+		if m := re.FindStringSubmatch(string(data)); m != nil {
+			return strings.TrimSpace(m[1])
+		}
+	}
+	return d
+}
+
+func enrolledConsistency(courseCode string) string {
+	ec := psqlQuery(fmt.Sprintf(`SELECT enrolled_count FROM courses WHERE code='%s'`, courseCode))
+	rows := psqlQuery(fmt.Sprintf(`SELECT COUNT(*) FROM enrollments WHERE course_id=(SELECT id FROM courses WHERE code='%s')`, courseCode))
+	if ec == rows {
+		return fmt.Sprintf("%s enrolled_count=%s baris=%s -> KONSISTEN", courseCode, ec, rows)
+	}
+	return fmt.Sprintf("%s enrolled_count=%s baris=%s -> TIDAK KONSISTEN", courseCode, ec, rows)
+}
+
+// ---------- mode ----------
+
+func main() {
+	flag.Parse()
+
+	switch *mode {
+	case "crowd":
+		runCrowd()
+	case "credits":
+		runCredits()
+	case "swap":
+		runSwap()
+	case "supervisor":
+		runSupervisor()
+	default:
+		fmt.Fprintln(os.Stderr, "mode tak dikenal:", *mode)
+		os.Exit(1)
+	}
+}
+
+// C.1: 60 mahasiswa berebut IF399 (kuota 5).
+// Diharapkan: 201 OK 5, 409 COURSE_FULL 55, IF399 KONSISTEN.
+func runCrowd() {
+	users, _ := loadStudents(60)
+	tokens := makeTokens(users)
+
+	t0 := time.Now()
+	tally := fire(60, func(i int) string {
+		r := doReq("POST", fmt.Sprintf("%s/courses/%d/enroll", *apiBase, if399ID), tokens[i], map[string]any{})
+		return resultLabel(r)
+	})
+	elapsed := time.Since(t0)
+
+	fmt.Println("=== MODE: crowd (60 mahasiswa -> IF399 kuota 5) ===")
+	for _, k := range sortedKeys(tally) {
+		fmt.Printf("  %s: %d\n", k, tally[k])
+	}
+	cons := enrolledConsistency("IF399")
+	fmt.Println(" ", cons)
+	verdict(tally, cons, "COURSE_FULL", 5, 55)
+	fmt.Printf("  waktu total: %.2fs\n", elapsed.Seconds())
+}
+
+// C.2: 10 mahasiswa x 12 kelas 3 SKS serentak (total 120 request).
+// Diharapkan: 201 OK 80, 409 CREDIT_LIMIT_EXCEEDED 40, semua <=24 SKS.
+func runCredits() {
+	// 10 mhs pertama, 12 kelas id 1..12
+	users, _ := loadStudents(10)
+	tokens := makeTokens(users)
+
+	// 120 job: (mhs i, kelas j)
+	type job struct {
+		student int
+		course  int
+	}
+	jobs := make([]job, 0, 120)
+	for s := 0; s < 10; s++ {
+		for c := 1; c <= 12; c++ {
+			jobs = append(jobs, job{s, c})
+		}
+	}
+
+	t0 := time.Now()
+	tally := fire(len(jobs), func(i int) string {
+		j := jobs[i]
+		r := doReq("POST", fmt.Sprintf("%s/courses/%d/enroll", *apiBase, j.course), tokens[j.student], map[string]any{})
+		return resultLabel(r)
+	})
+	elapsed := time.Since(t0)
+
+	fmt.Println("=== MODE: credits (10 mhs x 12 kelas @3 SKS) ===")
+	for _, k := range sortedKeys(tally) {
+		fmt.Printf("  %s: %d\n", k, tally[k])
+	}
+	// cek semua mhs <= 24 SKS
+	violation := 0
+	for s := 0; s < 10; s++ {
+		sks := psqlQuery(fmt.Sprintf(
+			`SELECT COALESCE(SUM(c.credits),0) FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.user_id=(SELECT id FROM users WHERE username='mhs%03d')`, s+1))
+		var n int
+		fmt.Sscanf(sks, "%d", &n)
+		if n > 24 {
+			violation++
+			fmt.Printf("  VIOLASI: mhs%03d punya %d SKS\n", s+1, n)
+		}
+	}
+	ok201 := tally["201 OK"]
+	full := tally["409 CREDIT_LIMIT_EXCEEDED"]
+	verdictC2(ok201, full, violation)
+	fmt.Printf("  waktu total: %.2fs\n", elapsed.Seconds())
+}
+
+// C.3: 20 pasang (mhs001..020) dari IF101, (mhs021..040) dari IF102,
+// berlawanan arah: 1..20 swap 101->102, 21..40 swap 102->101.
+// Diharapkan: 200 OK 40, 0 deadlock, IF101 & IF102 KONSISTEN, < 1 detik.
+func runSwap() {
+	users, _ := loadStudents(40)
+	tokens := makeTokens(users)
+
+	type swapReq struct {
+		FromCourseID int `json:"from_course_id"`
+		ToCourseID   int `json:"to_course_id"`
+	}
+	jobs := make([]struct {
+		student  int
+		from, to int
+	}, 40)
+	for i := 0; i < 20; i++ {
+		jobs[i] = struct {
+			student  int
+			from, to int
+		}{i, if101ID, if102ID} // mhs001..020: 101 -> 102
+		jobs[20+i] = struct {
+			student  int
+			from, to int
+		}{20 + i, if102ID, if101ID} // mhs021..040: 102 -> 101
+	}
+
+	t0 := time.Now()
+	tally := fire(40, func(i int) string {
+		j := jobs[i]
+		body := swapReq{FromCourseID: j.from, ToCourseID: j.to}
+		r := doReq("POST", fmt.Sprintf("%s/enrollments/swap", *apiBase), tokens[j.student], body)
+		return resultLabel(r)
+	})
+	elapsed := time.Since(t0)
+
+	fmt.Println("=== MODE: swap (20 pasang IF101<->IF102 berlawanan) ===")
+	for _, k := range sortedKeys(tally) {
+		fmt.Printf("  %s: %d\n", k, tally[k])
+	}
+	c1 := enrolledConsistency("IF101")
+	c2 := enrolledConsistency("IF102")
+	fmt.Println(" ", c1)
+	fmt.Println(" ", c2)
+	ok := tally["200 OK"]
+	verdictSwap(ok, elapsed)
+	fmt.Printf("  waktu total: %.2fs\n", elapsed.Seconds())
+}
+
+// D.2: 30 mahasiswa serentak assign ke supID (kuota 3).
+// Diharapkan: 200 OK 3, 409 SUPERVISOR_FULL 27, counter = 3.
+func runSupervisor() {
+	tok := *adminTok
+	if tok == "" {
+		m := helper.NewJWTManager(loadJWTSecret(), "praktikum-backend", 30*time.Minute)
+		t, err := m.GenerateAccess(model.User{ID: 2, Username: "hacker", Role: "admin"})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "gagal membuat admin token:", err)
+			os.Exit(1)
+		}
+		tok = t
+	}
+
+	if !*noReset {
+		resetSupervisor()
+	}
+
+	t0 := time.Now()
+	tally := fire(supStudents, func(i int) string {
+		body := map[string]any{"student_user_id": 11 + i} // mhs001..030 -> id 11..40
+		r := doReq("POST", fmt.Sprintf("%s/supervisors/%d/assign", *apiBase, supID), tok, body)
+		return resultLabel(r)
+	})
+	elapsed := time.Since(t0)
+
+	fmt.Printf("=== MODE: supervisor (%d mhs -> sup01 id=%d kuota 3) ===\n", supStudents, supID)
+	for _, k := range sortedKeys(tally) {
+		fmt.Printf("  %s: %d\n", k, tally[k])
+	}
+	cons := supervisorConsistency(supID)
+	fmt.Println(" ", cons)
+	ok := tally["200 OK"]
+	full := tally["409 SUPERVISOR_FULL"]
+	v := "KONSISTEN"
+	if ok != 3 || full != supStudents-3 || !strings.Contains(cons, "KONSISTEN") || elapsed > time.Second {
+		v = "TIDAK KONSISTEN"
+	}
+	fmt.Printf("  VERDICT: %s (200 OK=%d/3, SUPERVISOR_FULL=%d/%d, <1s=%v)\n",
+		v, ok, full, supStudents-3, elapsed < time.Second)
+	fmt.Printf("  waktu total: %.2fs\n", elapsed.Seconds())
+}
+
+// resetSupervisor mengosongkan supervisions supID dan mengembalikan
+// counter ke 0 — prasyarat antar-run agar hasil bisa dibandingkan.
+func resetSupervisor() {
+	if out := psqlQuery(fmt.Sprintf(`DELETE FROM supervisions WHERE supervisor_id=%d`, supID)); strings.Contains(out, "err") {
+		fmt.Println("  (reset hapus supervisions gagal:", out, ")")
+	}
+	if out := psqlQuery(fmt.Sprintf(`UPDATE supervisors SET supervised_count=0 WHERE id=%d`, supID)); strings.Contains(out, "err") {
+		fmt.Println("  (reset counter gagal:", out, ")")
+	}
+}
+
+func supervisorConsistency(id int) string {
+	count := psqlQuery(fmt.Sprintf(`SELECT supervised_count FROM supervisors WHERE id=%d`, id))
+	rows := psqlQuery(fmt.Sprintf(`SELECT COUNT(*) FROM supervisions WHERE supervisor_id=%d`, id))
+	if count == rows {
+		return fmt.Sprintf("sup%d supervised_count=%s baris=%s -> KONSISTEN", id, count, rows)
+	}
+	return fmt.Sprintf("sup%d supervised_count=%s baris=%s -> TIDAK KONSISTEN", id, count, rows)
+}
+
+// ---------- verdict helpers ----------
+
+func sortedKeys(m map[string]int) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func verdict(tally map[string]int, consistency, expectedCode string, expectOK, expectFull int) {
+	ok := tally["201 OK"]
+	full := tally[fmt.Sprintf("409 %s", expectedCode)]
+	verdictLine := "KONSISTEN"
+	if ok != expectOK || full != expectFull || !strings.Contains(consistency, "KONSISTEN") {
+		verdictLine = "TIDAK KONSISTEN"
+	}
+	fmt.Printf("  VERDICT: %s (201 OK=%d/%d, 409=%d/%d)\n",
+		verdictLine, ok, expectOK, full, expectFull)
+}
+
+func verdictC2(ok201, c409, violation int) {
+	v := "KONSISTEN"
+	if ok201 != 80 || c409 != 40 || violation > 0 {
+		v = "TIDAK KONSISTEN"
+	}
+	fmt.Printf("  VERDICT: %s (201 OK=%d/80, CREDIT_LIMIT_EXCEEDED=%d/40, violation=%d)\n", v, ok201, c409, violation)
+}
+
+func verdictSwap(ok int, elapsed time.Duration) {
+	v := "KONSISTEN"
+	if ok != 40 || elapsed > time.Second {
+		v = "TIDAK KONSISTEN"
+	}
+	fmt.Printf("  VERDICT: %s (200 OK=%d/40, <1s=%v)\n", v, ok, elapsed < time.Second)
+}
+
+var _ = http.DefaultClient // jaga import

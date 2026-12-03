@@ -11,8 +11,8 @@ keamanan tingkat lanjut untuk modul 10:
 |---|---|
 | 10.1 JWT & Refresh Token | ✅ Diimplementasikan |
 | 10.2 Rate Limiting & Brute Force Protection | ✅ Diimplementasikan |
-| 10.3 Middleware Security | ❌ Skip |
-| 10.4 Audit Trail & Logging | ❌ Skip |
+| 10.3 Middleware Security | ✅ Diimplementasikan |
+| 10.4 Audit Trail & Logging | ✅ Diimplementasikan |
 
 ### Detail Implementasi
 
@@ -55,6 +55,34 @@ Proteksi tambahan:
   **user enumeration** lewat timing.
 - Pesan error login seragam: *"username atau password salah"* untuk
   semua kasus (username tak ada, password salah, akun nonaktif).
+
+#### 10.3 — Middleware Security
+
+Dipasang global di `config/app.go` setelah helmet & recover:
+
+- **Header tidak terpercaya dibuang**: `X-Forwarded-For`, `X-Real-IP`,
+  `X-Client-IP`, `X-Request-ID` — header ini hanya boleh diisi oleh
+  proxy/reverse proxy, bukan client langsung. Jika client mengirim,
+  nilainya di-strip agar tidak bisa dipakai untuk spoofing IP.
+- **Batasan ukuran body**: 10 MB (jaringan terakhir, di atas BodyLimit
+  1 MB dari config Fiber). Respons 413 jika terlampaui.
+- **Parameter pollution protection**: parameter duplikat di query
+  string (mis. `?id=1&id=2`) dibuang — hanya nilai pertama yang
+  dipertahankan. Mencegah server memproses dua nilai sekaligus.
+
+#### 10.4 — Audit Trail & Logging
+
+- File `logs/audit.log` terpisah dari `logs/app.log`.
+- Dicatat: **setiap request yang menghasilkan 401, 403, 413, 429, 5xx**.
+- Format JSON terstruktur (slog), berisi: timestamp, request_id,
+  event_type, IP, method, path, status_code, user (jika ada), detail.
+- Rotasi otomatis (lumberjack): max 10 MB per file, 5 backup, 14 hari.
+- `event_type` yang tercatat:
+  - `rate_limit_triggered` — 429
+  - `unauthorized` — 401 (token tidak valid / expired / belum login)
+  - `access_denied` — 403 (role tidak cukup)
+  - `payload_too_large` — 413
+  - `server_error` — 5xx
 
 ### Fitur dari Modul Sebelumnya
 

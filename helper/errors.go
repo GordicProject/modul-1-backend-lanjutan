@@ -93,6 +93,11 @@ func ServiceUnavailable(message string) *AppError {
 		Status: fiber.StatusServiceUnavailable, Code: CodeServiceUnavailable, Message: message,
 	}
 }
+func NewRequestTooLarge(message string) *AppError {
+	return &AppError{
+		Status: fiber.StatusRequestEntityTooLarge, Code: "PAYLOAD_TOO_LARGE", Message: message,
+	}
+}
 
 // NewError dipakai bila sebuah kegagalan butuh kode yang lebih spesifik
 // daripada kode umum — misalnya COURSE_FULL alih-alih CONFLICT.

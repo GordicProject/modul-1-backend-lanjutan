@@ -14,6 +14,20 @@ Konvensi:
 
 ## Modul 11 — Background Jobs & Asynchronous Processing
 
+### Fix #10 — Relay outbox tidak di-wire ke proses worker
+
+| Field | Isi |
+|---|---|
+| Tanggal | 2026-12-03 |
+| File | `worker.go` → `startWorker`, `config/relay.go` (baru), `app/service/notification_worker.go` → `NewNotificationWorker`, `.env.example` |
+| Masalah | `OutboxRelay` (yang mem-publish event dari tabel outbox ke Redis) tidak pernah dijalankan di runtime — tidak ada `go relay.Run(ctx)` di `startWorker`. Dampak: `outbox` menumpuk, `queue.pending` = 0, tidak ada notifikasi sama sekali. |
+| Akar | Sesi sesi lalu mengerjakan `OutboxRelay` sebagai komponen lengkap, tapi melupakan wiring-nya di `worker.go`. `NewOutboxRelay` di `config/relay.go` tidak ada (belum dibuat), jadi `worker.go` memanggil `service.NewOutboxRelay` langsung — interval & batch dari `.env` tidak terbaca di satu tempat. |
+| Fix | 1) Buat `config/relay.go`: `RelayInterval()` + `RelayBatchSize()` (baca `RELAY_INTERVAL_SECONDS`, `RELAY_BATCH_SIZE` dari `.env`), dan wrapper `config.NewOutboxRelay(logger, outbox, tx, client)`. 2) `worker.go` ganti `service.NewOutboxRelay(...)` → `config.NewOutboxRelay(logger, outboxRepository, txManager, client)`. 3) `NewNotificationWorker` kini menerima `TaskEnqueuer` (client Asynq) supaya relay bisa enqueue task melalui interface yang sama — tidak perlu client kedua. |
+| Verifikasi | Compiler: `go build ./... && go vet ./...` bersih. Runtime: belum diuji (PENDING — butuh Redis + PostgreSQL). |
+| Pelajaran | Komponen yang sudah jadi (relay) tetap tak berguna tanpa wiring di entry point. Setiap kali menambah komponen, cek: "di mana saya memanggilnya?" `NewOutboxRelay` di `config/` bukan di `worker.go` supaya `.env` terbaca di satu tempat (layer Frameworks & Drivers, bukan business logic). |
+| Log Keyword | `relay`, `go relay.Run`, `config/relay.go`, `RELAY_INTERVAL_SECONDS`, `RELAY_BATCH_SIZE` |
+| Deploy | PENDING (uji C.1–C.7 menunggu Redis) |
+
 ### Fix #9 — Claim di luar transaction (pool) membuat commit sendiri
 
 | Field | Isi |

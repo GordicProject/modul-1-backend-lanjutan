@@ -20,7 +20,12 @@ type NotificationWorker struct {
 	notifications repository.NotificationRepository
 	tx            *repository.TxManager
 	mailer        helper.Mailer
-	logger        *slog.Logger
+	// queue: enqueue task ke Asynq. Dipakai oleh relay outbox
+	// (config.NewOutboxRelay), bukan oleh worker sendiri — worker
+	// hanya consume dari Asynq. Ditegaskan di sini supaya main.go
+	// tidak perlu merangkai relay terpisah; cukup satu client.
+	queue  TaskEnqueuer
+	logger *slog.Logger
 }
 
 func NewNotificationWorker(
@@ -28,10 +33,11 @@ func NewNotificationWorker(
 	notifications repository.NotificationRepository,
 	tx *repository.TxManager,
 	mailer helper.Mailer,
+	queue TaskEnqueuer,
 	logger *slog.Logger,
 ) *NotificationWorker {
 	return &NotificationWorker{users: users, notifications: notifications,
-		tx: tx, mailer: mailer, logger: logger}
+		tx: tx, mailer: mailer, queue: queue, logger: logger}
 }
 
 // HandleSend: return error biasa = minta Asynq retry nanti; error yang

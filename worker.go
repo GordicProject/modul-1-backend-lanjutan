@@ -30,18 +30,15 @@ func startWorker(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool) f
 
 	outboxRepository := repository.NewOutboxRepository(pool)
 	notificationRepository := repository.NewNotificationRepository(pool)
+	userRepository := repository.NewUserRepository(pool)
 	txManager := repository.NewTxManager(pool)
 	client := asynq.NewClient(config.RedisOpt())
 
-	relay := service.NewOutboxRelay(
-		outboxRepository, txManager, client, logger,
-		time.Duration(config.GetEnvInt("RELAY_INTERVAL_MS", 1000))*time.Millisecond,
-		config.GetEnvInt("RELAY_BATCH", 100),
-	)
+	relay := config.NewOutboxRelay(logger, outboxRepository, txManager, client)
 	worker := service.NewNotificationWorker(
-		repository.NewUserRepository(pool),
+		userRepository,
 		notificationRepository,
-		txManager, mailer, logger,
+		txManager, mailer, client, logger,
 	)
 
 	// ServeMux memetakan JENIS task ke handler (seperti route -> handler di Fiber).

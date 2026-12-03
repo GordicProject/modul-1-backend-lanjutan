@@ -1,4 +1,4 @@
-# Cara Menjalankan — API Praktikum Backend Lanjut (Modul 10)
+# Cara Menjalankan — API Praktikum Backend Lanjut (Modul 11)
 
 ## Prasyarat
 
@@ -6,7 +6,12 @@
    Cek: `go version`
 2. **PostgreSQL** berjalan di `localhost:5432` (atau sesuaikan di `.env`).
    Pastikan user dan database sudah ada (lihat langkah 3).
-3. Terminal / command prompt di folder proyek ini.
+3. **Redis** berjalan di `localhost:6379` (modul 11).
+   - Di Windows: `winget install -e --id Memurai.MemuraiDeveloper`
+   - Cek: `memurai-cli ping` → `PONG`
+   - Matikan: `memurai.exe --service-stop`
+   - Nyalakan: `memurai.exe --service-start`
+4. Terminal / command prompt di folder proyek ini.
 
 ## Langkah 1 — Siapkan `.env`
 
@@ -68,6 +73,8 @@ Jalankan migrations secara berurutan (urutan penting):
 \i migrations/005_students_cursor_index.sql
 \i migrations/006_courses.sql
 \i migrations/007_supervisors.sql
+\i migrations/008_outbox.sql
+\i migrations/009_notifications_user_unique.sql
 ```
 
 Atau dalam satu perintah:
@@ -80,7 +87,9 @@ psql -U postgres -d praktikum_backend \
   -f migrations/004_cursor_index.sql \
   -f migrations/005_students_cursor_index.sql \
   -f migrations/006_courses.sql \
-  -f migrations/007_supervisors.sql
+  -f migrations/007_supervisors.sql \
+  -f migrations/008_outbox.sql \
+  -f migrations/009_notifications_user_unique.sql
 ```
 
 > Untuk reset dari awal, jalankan `migrations/reset.sql` **DULU**
@@ -89,16 +98,27 @@ psql -U postgres -d praktikum_backend \
 
 ## Langkah 3 — Jalankan Server
 
+Ada 3 role proses (modul 11):
+
 ```bash
-go run main.go
+go run . -role=api      # hanya HTTP server
+go run . -role=worker   # hanya relay outbox + worker asynq
+go run . -role=all      # keduanya (default bila flag tidak diberikan)
 ```
 
-Server berjalan di port yang tercantum di `APP_PORT` (default **8081**).
+Server API berjalan di port `APP_PORT` (default **8081**).
 Kamu akan melihat:
 
 ```
 INFO server berjalan port=8081
 ```
+
+Untuk uji modul 11, buka **2 terminal**:
+- Terminal 1: `go run . -role=api`
+- Terminal 2: `go run . -role=worker`
+
+Relay outbox berjalan di worker dengan interval 1 detik. Worker asynq
+mengambil task dari Redis dan mengirim email (log ke `logs/mail.log`).
 
 ## Langkah 4 — Uji Endpoint
 
@@ -199,6 +219,7 @@ Server akan menutup koneksi database dengan rapi (graceful shutdown).
 | `tools/tokgen` | Buat token + refresh untuk testing | `go run tools/tokgen/main.go` |
 | `tools/dbq` | Query DB manual | `go run tools/dbq/main.go` |
 | `tools/loadtest` | Load test endpoint | `go run tools/loadtest/main.go` |
+| `tools/redeliver` | Enqueue ulang N salinan task untuk uji idempotency (C.5) | `go run tools/redeliver/main.go -outbox <id> -copies 5` |
 
 ## Peringatan
 
@@ -206,6 +227,26 @@ Server akan menutup koneksi database dengan rapi (graceful shutdown).
 - `migrations/reset.sql` menghapus semua data.
 - `api-students.exe` di root adalah binary build lama — hapus jika tidak
   diperlukan.
+
+## Modul 11 — Background Jobs
+
+Variabel `.env` tambahan (modul 11):
+
+| Key | Default | Keterangan |
+|---|---|---|
+| `REDIS_ADDR` | `localhost:6379` | Address Redis |
+| `REDIS_PASSWORD` | *(kosong)* | Password Redis (kosong = tanpa auth) |
+| `REDIS_DB` | `0` | Nomor DB Redis |
+| `WORKER_CONCURRENCY` | `5` | Jumlah task yang diproses paralel |
+| `MAILER_DELAY_MS` | `1500` | Delay fake untuk uji graceful shutdown (C.6: `5000`) |
+| `MAILER_FAIL_EVERY` | `0` | Setiap N pengiriman gagal sementara (C.3: `3`, C.4: `0`) |
+
+Endpoint tambahan (modul 11, butuh token admin):
+
+| Method | Path | Deskripsi |
+|---|---|---|
+| GET | /api/v1/admin/queue | Status outbox + queue Asynq (`pending`, `active`, `scheduled`, `retry`, `archived`, `completed`, `processed_today`, `failed_today`) |
+| GET | /api/v1/notifications/mine | Notifikasi milik user peminjam (urut `outbox_id DESC`) |
 
 ## Audit Log (Modul 10.4)
 

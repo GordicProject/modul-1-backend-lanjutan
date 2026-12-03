@@ -1,11 +1,21 @@
-# API Praktikum Backend Lanjut — Modul 10: Advanced API Security
+# API Praktikum Backend Lanjut — Modul 11: Background Jobs & Asynchronous Processing
 
 ## Deskripsi
 
-Proyek API REST berbasis **Go + Fiber + PostgreSQL** yang mencakup implementasi
-keamanan tingkat lanjut untuk modul 10:
+Proyek API REST berbasis **Go + Fiber + PostgreSQL + Redis (Asynq)** yang
+mencakup implementasi modul 11 (outbox + relay + worker asynq untuk
+notifikasi email) di atas modul-modul sebelumnya:
 
-### Fitur Modul 10 (implementasi separuh sesuai instruksi)
+### Fitur Modul 11
+
+| Submodul | Status |
+|---|---|
+| 11.1 Outbox + Relay + Worker Asynq (notifikasi email) | ✅ Diimplementasikan |
+| D.2 Notifikasi perubahan kuota (fan-out 1 task/user) | ✅ Diimplementasikan |
+| D.3 Uji C.1–C.7 + percobaan pembanding | PENDING (template di `bukti/`) |
+| D.4 Analisis singkat (2 skenario hilang, restart Redis, WithTxOnce vs WithTx, urutan email) | ✅ Di `11.md` |
+
+### Fitur dari Modul Sebelumnya
 
 | Submodul | Status |
 |---|---|
@@ -15,6 +25,39 @@ keamanan tingkat lanjut untuk modul 10:
 | 10.4 Audit Trail & Logging | ✅ Diimplementasikan |
 
 ### Detail Implementasi
+
+#### 11.1 — Outbox + Relay + Worker Asynq
+
+- **Outbox** di tabel `outbox` (migration `008_outbox.sql`): setiap
+  perubahan KRS (Enroll / Drop / Swap / UpdateQuota) mencatat event
+  di dalam transaction yang sama. Kolom: `id` (BIGSERIAL),
+  `event_type`, `payload` (JSONB), `published_at`, `created_at`.
+- **Relay** berjalan di proses worker (interval 1 detik): baca baris
+  outbox `published_at IS NULL`, enqueue task Asynq ke Redis dengan
+  `TaskID("outbox-<id>")` + `Retention(24h)`. `append` ke `ids`
+  DISETELAH publish sukses, sehingga event gagal tidak ikut
+  `MarkPublished` (bug #7 fix).
+- **Worker Asynq**: ambil task dari queue `notifications`, kirim
+  email via `Mailer` (implementasi: `LogMailer` ke `logs/mail.log`).
+  Claim di `notifications` tabel pakai `ON CONFLICT (outbox_id,
+  user_id) DO NOTHING` di dalam `WithTxOnce` bersama `mailer.Send`
+  (bug #9 fix: claim & kirim atomik).
+- **Retry & backoff** Asynq: 5 retry, delay `(n+1)*2` detik
+  (2, 4, 6, 8, 10). Permanent failure (`asynq.SkipRetry`) langsung
+  archived, bukan di-retry 6× (bug #8 fix: `%w: %v` bukan
+  `%v: %w`).
+
+#### D.2 — Fan-out notifikasi kuota (1 task/user)
+
+- `UpdateQuota` (modul 11) kini pakai `WithTx`: `UPDATE` kuota +
+  `ListEnrolledUserIDs` + loop `outbox.Insert` per user, semua
+  atomik. Idempotency key pasangan `(outbox_id, user_id)`
+  (migration `009_notifications_user_unique.sql`: `UNIQUE
+  (outbox_id, user_id)`).
+- `NotificationJob` membawa `OutboxID` (BIGSERIAL monotonik) —
+  dipakai worker untuk cek-usang (D.4.4 Opsi B): bila
+  `outbox_id < MAX(outbox_id) for user`, log `event_stale` dan
+  skip (return `nil`, bukan archived).
 
 #### 10.1 — JWT & Refresh Token
 
@@ -127,11 +170,15 @@ Dipasang global di `config/app.go` setelah helmet & recover:
 ├── route/
 │   └── route.go          # pemetaan URL → service
 ├── migrations/           # skema database (SQL)
+│   ├── 008_outbox.sql   # modul 11: tabel outbox
+│   └── 009_notifications_user_unique.sql
 ├── tools/
 │   ├── dbq/              # query DB manual
 │   ├── loadtest/         # load test
 │   ├── mktoken/          # generator token untuk testing
-│   └── tokgen/           # generator token
+│   ├── tokgen/           # generator token
+│   └── redeliver/        # modul 11: enqueue ulang N salinan task (uji C.5)
+├── worker.go             # modul 11: relay + worker asynq
 ├── .env.example
 ├── go.mod
 └── go.sum
@@ -142,6 +189,7 @@ Dipasang global di `config/app.go` setelah helmet & recover:
 - **github.com/gofiber/fiber/v2** — framework web
 - **github.com/golang-jwt/jwt/v5** — JWT
 - **github.com/jackc/pgx/v5** — driver PostgreSQL
+- **github.com/hibiken/asynq** — queue Redis (modul 11)
 - **golang.org/x/crypto** — bcrypt
 - **github.com/joho/godotenv** — baca .env
 - **github.com/go-playground/validator/v10** — validasi deklaratif
@@ -149,9 +197,11 @@ Dipasang global di `config/app.go` setelah helmet & recover:
 
 ## Cara Menjalankan
 
-Lihat `run.md` di folder yang sama.
+Lihat `run.md` di folder yang sama. Modul 11 butuh **Redis**
+(Memurai di Windows) + **PostgreSQL**; jalankan `go run . -role=api`
+dan `go run . -role=worker` di 2 terminal.
 
-## Endpoint Utama (modul 10)
+## Endpoint Utama
 
 ### Auth (publik)
 
@@ -167,3 +217,14 @@ Lihat `run.md` di folder yang sama.
 ### Students / Courses / Supervisors / Admin
 
 Dilindungi `RequireAuth` (access token JWT) dan/atau `RequireRole("admin")`.
+
+### Modul 11 — Notifikasi & Monitoring
+
+| Method | Path | Deskripsi |
+|---|---|---|
+| GET | /api/v1/notifications/mine | Notifikasi milik user peminjam (urut `outbox_id DESC`) |
+| GET | /api/v1/admin/queue | Status outbox + queue Asynq (`RequireRole("admin")`) |
+
+Notifikasi dikirim secara asinkron via queue Asynq di Redis.
+Untuk detail desain, lihat `11.md` bagian D.4.4 dan
+`handoffs/modul-11-d3-redis.md`.

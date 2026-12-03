@@ -297,6 +297,7 @@ func main() {
 // C.1: 60 mahasiswa berebut IF399 (kuota 5).
 // Diharapkan: 201 OK 5, 409 COURSE_FULL 55, IF399 KONSISTEN.
 func runCrowd() {
+	resetCourses() // hapus SEMUA enrollment + reset counter + quota IF399=5
 	users, _ := loadStudents(60)
 	tokens := makeTokens(users)
 
@@ -320,6 +321,7 @@ func runCrowd() {
 // C.2: 10 mahasiswa x 12 kelas 3 SKS serentak (total 120 request).
 // Diharapkan: 201 OK 80, 409 CREDIT_LIMIT_EXCEEDED 40, semua <=24 SKS.
 func runCredits() {
+	resetCourses() // state bersih: 10 mhs ini mulai dari 0 SKS
 	// 10 mhs pertama, 12 kelas id 1..12
 	users, _ := loadStudents(10)
 	tokens := makeTokens(users)
@@ -370,6 +372,8 @@ func runCredits() {
 // berlawanan arah: 1..20 swap 101->102, 21..40 swap 102->101.
 // Diharapkan: 200 OK 40, 0 deadlock, IF101 & IF102 KONSISTEN, < 1 detik.
 func runSwap() {
+	resetCourses()
+	seedSwap() // mhs001..020 di IF101, mhs021..040 di IF102
 	users, _ := loadStudents(40)
 	tokens := makeTokens(users)
 
@@ -457,15 +461,53 @@ func runSupervisor() {
 	fmt.Printf("  waktu total: %.2fs\n", elapsed.Seconds())
 }
 
-// resetSupervisor mengosongkan supervisions supID, mengembalikan
-// counter ke 0 dan kuota ke 3 — prasyarat antar-run agar hasil
-// bisa dibandingkan.
+// resetSupervisor mengosongkan SEMUA supervisions (UNIQUE(user_id) global:
+// satu mahasiswa hanya bisa ada di SATU pembimbing, jadi supervisions di
+// pembimbing lain pun memblokir assign ke supID), mengembalikan counter
+// ke 0 dan kuota supID ke 3 — prasyarat antar-run agar hasil konsisten.
 func resetSupervisor() {
-	if out := psqlQuery(fmt.Sprintf(`DELETE FROM supervisions WHERE supervisor_id=%d`, supID)); strings.Contains(out, "err") {
+	if out := psqlQuery(`DELETE FROM supervisions`); strings.Contains(out, "err") {
 		fmt.Println("  (reset hapus supervisions gagal:", out, ")")
 	}
-	if out := psqlQuery(fmt.Sprintf(`UPDATE supervisors SET supervised_count=0, quota=3 WHERE id=%d`, supID)); strings.Contains(out, "err") {
-		fmt.Println("  (reset counter/kuota gagal:", out, ")")
+	if out := psqlQuery(`UPDATE supervisors SET supervised_count=0`); strings.Contains(out, "err") {
+		fmt.Println("  (reset counter gagal:", out, ")")
+	}
+	if out := psqlQuery(fmt.Sprintf(`UPDATE supervisors SET quota=3 WHERE id=%d`, supID)); strings.Contains(out, "err") {
+		fmt.Println("  (reset kuota gagal:", out, ")")
+	}
+}
+
+// resetCourses mengembalikan state kelas ke pre-state bersih:
+// hapus SEMUA enrollment, enrolled_count=0, quota IF399=5.
+func resetCourses() {
+	if out := psqlQuery(`DELETE FROM enrollments`); strings.Contains(out, "err") {
+		fmt.Println("  (reset hapus enrollments gagal:", out, ")")
+	}
+	psqlQuery(`UPDATE courses SET enrolled_count = 0, version = version + 1`)
+	psqlQuery(`UPDATE courses SET quota = 5 WHERE code = 'IF399'`)
+}
+
+// seedSwap men-setup pre-state untuk uji swap: mhs01..20 di IF101,
+// mhs21..40 di IF102, lalu perbarui counter.
+// Catatan: username di DB adalah "mhs01".."mhs40" (2 digit, zero-padded),
+// bukan "mhs001" — token loadtest boleh memakai NNN 3 digit karena API
+// memakai id, tapi query seed harus cocok dengan username asli.
+func seedSwap() {
+	if out := psqlQuery(`INSERT INTO enrollments (course_id, user_id)
+		SELECT (SELECT id FROM courses WHERE code='IF101'), u.id
+		FROM users u WHERE u.username >= 'mhs01' AND u.username <= 'mhs20'`); strings.Contains(out, "err") {
+		fmt.Println("  (seed IF101 gagal:", out, ")")
+	}
+	if out := psqlQuery(`INSERT INTO enrollments (course_id, user_id)
+		SELECT (SELECT id FROM courses WHERE code='IF102'), u.id
+		FROM users u WHERE u.username >= 'mhs21' AND u.username <= 'mhs40'`); strings.Contains(out, "err") {
+		fmt.Println("  (seed IF102 gagal:", out, ")")
+	}
+	// enrolled_count harus sesuai baris; tanpa ini IncrementEnrolled
+	// (UPDATE bersyarat enrolled_count < quota) tidak tahu kondisi sebenarnya.
+	if out := psqlQuery(`UPDATE courses SET enrolled_count = (
+		SELECT COUNT(*) FROM enrollments e WHERE e.course_id = courses.id)`); strings.Contains(out, "err") {
+		fmt.Println("  (sync enrolled_count gagal:", out, ")")
 	}
 }
 
@@ -565,9 +607,16 @@ func resetSupSwap() {
 		SELECT 2, u.id FROM users u WHERE u.username >= 'mhs21' AND u.username <= 'mhs40'`); strings.Contains(out, "err") {
 		fmt.Println("  (seed sup2 gagal:", out, ")")
 	}
-	psqlQuery(`UPDATE supervisors SET supervised_count = (
-		SELECT COUNT(*) FROM supervisions s WHERE s.supervisor_id = supervisors.id)
-		WHERE id IN (1,2)`)
+	// Kuota dinaikkan >= 25: tiap baris berisi 20 mahasiswa dan sesaat saat
+	// swap tujuan menerima +1 (20 -> 21), jadi quota 3 (default seed) akan
+	// melanggar CHECK(supervised_count <= quota) dan counter diam-diam
+	// tertinggal 0 -> DecrementSupervised berikutnya jadi -1.
+	if out := psqlQuery(`UPDATE supervisors SET
+		quota = GREATEST(quota, 25),
+		supervised_count = (SELECT COUNT(*) FROM supervisions s WHERE s.supervisor_id = supervisors.id)
+		WHERE id IN (1,2)`); strings.Contains(out, "err") {
+		fmt.Println("  (reset counter/kuota gagal:", out, ")")
+	}
 }
 
 // ---------- verdict helpers ----------

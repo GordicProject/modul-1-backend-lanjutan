@@ -248,5 +248,8 @@ func (r *coursePostgresRepository) UpdateQuota(ctx context.Context, id, quota, v
 	if current.Version != version {
 		return model.Course{}, ErrVersionConflict
 	}
-	return model.Course{}, ErrQuotaBelowFilled
+	if quota < current.EnrolledCount {
+		return model.Course{}, ErrQuotaBelowFilled
+	}
+	return model.Course{}, ErrNotFound
 }

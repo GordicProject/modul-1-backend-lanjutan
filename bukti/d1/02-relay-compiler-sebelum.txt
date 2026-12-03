@@ -1,0 +1,24 @@
+Kesalahan #2 — app/service/outbox_relay.go, publish(): asynq.NewTask dipanggil
+dengan `job` (struct model.NotificationJob), padahal argument kedua NewTask
+memerlukan []byte.
+
+Uji pengungkap: compiler (go build ./app/...).
+
+Perintah:
+  go build ./app/...
+
+Keluaran SEBELUM perbaikan (outbox_relay.go baris 112: `asynq.NewTask(model.TaskSendNotification, job, ...)`):
+  # api-students/app/service
+  app\service\outbox_relay.go:112:52: cannot use job (variable of struct type model.NotificationJob) as []byte value in argument to asynq.NewTask
+
+Akar masalah: asynq.NewTask(taskType string, payload []byte, opts...) — payload
+harus bytes (biasanya hasil json.Marshal). Struct mentah tidak bisa langsung
+dipakai.
+
+Perbaikan:
+  payload, err := json.Marshal(job)
+  if err != nil {
+      return fmt.Errorf("menyusun task outbox %d: %w", e.ID, err)
+  }
+  task := asynq.NewTask(model.TaskSendNotification, payload, ...)
+(import encoding/json)

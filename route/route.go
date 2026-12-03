@@ -19,13 +19,14 @@ import (
 // Dipusatkan di struct agar menambah service tidak berarti menambah
 // argumen Register satu per satu.
 type Dependencies struct {
-	Pool              *pgxpool.Pool
-	JWT               *helper.JWTManager
-	StudentService    *service.StudentService
-	AuthService       *service.AuthService
-	AdminService      *service.AdminService
-	CourseService     *service.CourseService
-	SupervisorService *service.SupervisorService
+	Pool                *pgxpool.Pool
+	JWT                 *helper.JWTManager
+	StudentService      *service.StudentService
+	AuthService         *service.AuthService
+	AdminService        *service.AdminService
+	CourseService       *service.CourseService
+	SupervisorService   *service.SupervisorService
+	NotificationService *service.NotificationService
 }
 
 // Register memetakan URL ke method pada service.
@@ -131,6 +132,17 @@ func Register(app *fiber.App, deps Dependencies) {
 	admin.Get("/users/cursor", deps.AdminService.ListUsersCursor)
 	admin.Put("/users/:id/role", deps.AdminService.UpdateRole)
 	admin.Put("/users/:id/active", deps.AdminService.SetActive)
+
+	// --- modul 11: notifikasi (diisi oleh worker, dibaca lewat API) ---
+	notifications := api.Group("/notifications",
+		middleware.RequireJSON,
+		middleware.RequireAuth(deps.JWT))
+	notifications.Get("/mine", deps.NotificationService.Mine)
+
+	// Proyek ini memakai role-based auth (bukan tabel permission),
+	// jadi /admin/queue dipasang di balik RequireRole("admin") seperti
+	// endpoint admin lain.
+	admin.Get("/queue", deps.NotificationService.Monitor)
 }
 
 // healthCheck melaporkan kondisi layanan beserta databasenya.

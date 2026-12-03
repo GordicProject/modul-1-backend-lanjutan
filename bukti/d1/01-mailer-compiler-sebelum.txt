@@ -1,0 +1,17 @@
+Kesalahan #1 — helper/mailer.go, NewLogMailer mengembalikan nilai, bukan pointer.
+Uji pengungkap: compiler (go build).
+
+Perintah:
+  go build ./helper/...
+
+Keluaran SEBELUM perbaikan (helper/mailer.go baris 46: `return LogMailer{...}, nil`):
+  # api-students/helper
+  helper\mailer.go:46:9: cannot use LogMailer{…} (value of struct type LogMailer) as Mailer value in return statement:
+    LogMailer does not implement Mailer (method Send has pointer receiver)
+
+Akar masalah: Send memakai pointer receiver (*LogMailer), sedangkan NewLogMailer
+mengembalikan LogMailer bernilai (nil, bukan pointer). Nilai LogMailer tidak
+memenuhi interface Mailer, dan mutex/atomic counter pun akan DISALIN per
+pemanggilan bila dipaksakan.
+
+Perbaikan: return &LogMailer{...}, nil

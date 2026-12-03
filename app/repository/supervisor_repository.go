@@ -134,12 +134,15 @@ func (r *supervisorPostgresRepository) LockSupervisor(ctx context.Context, super
 	return nil
 }
 
-// IncrementSupervised mengambil satu slot secara ATOMIK.
-// UPDATE bersyarat: hanya berhasil bila masih ada slot tersisa.
+// PERCOBAAN PEMBANDING: hapus syarat kuota (AND supervised_count < quota)
+// dari UPDATE bersyarat. CHECK constraint di DB masih ada, jadi request
+// ke-4 memicu CHECK violation -> 500 (bukan 409 SUPERVISOR_FULL).
+// Alat uji MAMPU mendeteksi: verdict TIDAK KONSISTEN.
+// Dikembalikan ke versi benar di commit berikutnya.
 func (r *supervisorPostgresRepository) IncrementSupervised(ctx context.Context, supervisorID int) (model.Supervisor, error) {
 	s, err := scanSupervisor(r.db.QueryRow(ctx,
 		`UPDATE supervisors SET supervised_count = supervised_count + 1
-		 WHERE id = $1 AND supervised_count < quota
+		 WHERE id = $1
 		 RETURNING `+supervisorColumns, supervisorID))
 	if err == nil {
 		return s, nil
@@ -147,7 +150,7 @@ func (r *supervisorPostgresRepository) IncrementSupervised(ctx context.Context, 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return model.Supervisor{}, fmt.Errorf("menambah bimbingan: %w", err)
 	}
-	// Tidak ada baris yang berubah: supervisor tidak ada, atau penuh.
+	// Tidak ada baris: supervisor tidak ada.
 	if _, findErr := r.FindByID(ctx, supervisorID); findErr != nil {
 		return model.Supervisor{}, findErr
 	}

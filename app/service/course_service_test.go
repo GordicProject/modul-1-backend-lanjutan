@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -54,9 +55,9 @@ func newTestEnv(t *testing.T) testEnv {
 	courseService := service.NewCourseService(
 		courses,
 		newFakeOutbox(),
-		&repository.TxManager{},
+		repository.NewTxManagerNoPool(),
 	)
-	jwtManager := helper.NewJWTManager("secret-khusus-test-minimal-32-karakter", "test", 0)
+	jwtManager := helper.NewJWTManager("secret-khusus-test-minimal-32-karakter", "test", time.Minute)
 	app := config.NewApp(slog.New(slog.NewTextHandler(io.Discard, nil)), route.Dependencies{
 		Pool:          nil,
 		JWT:           jwtManager,

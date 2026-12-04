@@ -110,6 +110,10 @@ func (f *fakeCourseRepo) DeleteEnrollment(_ context.Context, courseID, userID in
 	return nil
 }
 
+func (f *fakeCourseRepo) LockStudent(_ context.Context, _ int) error { return nil }
+
+func (f *fakeCourseRepo) LockCourses(_ context.Context, _ ...int) error { return nil }
+
 // insertEnrollment memaksa satu kunci per pasangan (courseID, userID).
 func (f *fakeCourseRepo) InsertEnrollment(_ context.Context, courseID, userID int) error {
 	f.mu.Lock()

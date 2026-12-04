@@ -6,6 +6,8 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -17,6 +19,13 @@ type TxManager struct {
 
 func NewTxManager(pool *pgxpool.Pool) *TxManager {
 	return &TxManager{pool: pool, maxAttempts: 3}
+}
+
+// NewTxManagerNoPool membuat TxManager tanpa pool: WithTx/WithTxOnce
+// langsung memanggil fn dengan DBTX no-op. Dipakai hanya di test
+// black-box yang tidak punya database.
+func NewTxManagerNoPool() *TxManager {
+	return &TxManager{pool: nil, maxAttempts: 1}
 }
 
 // WithTx menjalankan fn di dalam satu transaction.
@@ -62,6 +71,9 @@ func (m *TxManager) WithTxOnce(ctx context.Context, fn func(tx DBTX) error) erro
 }
 
 func (m *TxManager) runOnce(ctx context.Context, fn func(tx DBTX) error) error {
+	if m.pool == nil {
+		return fn(noOpDBTX{})
+	}
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("memulai transaction: %w", err)
@@ -78,6 +90,20 @@ func (m *TxManager) runOnce(ctx context.Context, fn func(tx DBTX) error) error {
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit transaction: %w", err)
 	}
+	return nil
+}
+
+// noOpDBTX memenuhi DBTX tanpa melakukan apa pun. Dipakai oleh
+// NewTxManagerNoPool agar callback WithTx tetap dijalankan di test.
+type noOpDBTX struct{}
+
+func (noOpDBTX) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+func (noOpDBTX) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, nil
+}
+func (noOpDBTX) QueryRow(context.Context, string, ...any) pgx.Row {
 	return nil
 }
 

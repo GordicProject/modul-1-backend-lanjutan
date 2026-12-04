@@ -9,6 +9,8 @@ Konvensi:
   (mis. `#38b`), tidak dengan menggeser nomor lama.
 - Entri ditulis HANYA setelah fix terverifikasi.
 - Angka nyata (jumlah error, durasi, hasil repro sebelum-sesudah).
+- Kolom "Verifikasi" merujuk output uji (C.1–C.7, D.2, D.3); file teks
+  buktinya tersimpan di mesin lokal (folder `bukti/`), tidak ikut di repo.
 
 ---
 

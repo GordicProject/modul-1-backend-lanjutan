@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 	_ = godotenv.Load(filepath.Join("..", "..", ".env.test"))
 
 	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn != "" {
+	if dsn == "" {
 		fmt.Println("TEST_DATABASE_URL tidak diisi: integration test dilewati")
 		os.Exit(0)
 	}
@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 	}
 
 	// Cukup koneksi agar test konkurensi benar-benar berjalan serentak.
-	cfg.MaxConns = 1
+	cfg.MaxConns = 20
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -143,8 +143,8 @@ func seedCourse(t *testing.T, credits, quota int) model.Course {
 	if err != nil {
 		t.Fatalf("seed kelas: %v", err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM courses WHERE id = $1`, c.ID)
-	}()
+	})
 	return c
 }

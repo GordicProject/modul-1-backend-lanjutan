@@ -1,5 +1,8 @@
 *.exe
 .env
+.env.test
 logs/
+coverage.out
+evidence/
 Laporan_Modul_6.docx
 server.log

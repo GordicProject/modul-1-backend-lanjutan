@@ -83,14 +83,13 @@ func (r *OutboxRelay) RelayOnce(ctx context.Context) (int, error) {
 
 		ids := make([]int64, 0, len(events))
 		for _, e := range events {
-			// Berhenti pada kegagalan pertama. Bila Redis mati, event
-			// berikutnya pun gagal. Yang belum di-publish tetap NULL dan
-			// diambil lagi pada putaran berikutnya.
+			// Tandai published HANYA setelah enqueue berhasil. Kalau append
+			// dilakukan lebih dulu (sebelum publish), event yang gagal
+			// di-enqueue ikut tertandai published dan hilang selamanya.
 			if err := r.publish(ctx, e); err != nil {
 				enqueueErr = err
 				break
 			}
-			// Hanya event yang SUDAH berhasil di-enqueue yang ditandai.
 			ids = append(ids, e.ID)
 		}
 

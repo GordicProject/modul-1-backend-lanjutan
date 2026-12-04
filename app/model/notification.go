@@ -78,6 +78,7 @@ type Message struct {
 }
 
 // Notification adalah notifikasi yang sudah terkirim (GET /notifications/mine).
+// SentAt nil = belum terkirim (claim tercatat, email masih dalam antrean / gagal sementara).
 type Notification struct {
 	ID       int64     `json:"id"`
 	OutboxID int64     `json:"outbox_id"`
@@ -85,7 +86,7 @@ type Notification struct {
 	Channel  string    `json:"channel"`
 	Subject  string    `json:"subject"`
 	Body     string    `json:"body"`
-	SentAt   time.Time `json:"sent_at"`
+	SentAt   *time.Time `json:"sent_at"`
 }
 
 // QueueStats adalah ringkasan keadaan untuk admin.

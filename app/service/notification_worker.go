@@ -131,7 +131,7 @@ func (w *NotificationWorker) HandleSend(ctx context.Context, t *asynq.Task) erro
 		// ON CONFLICT (outbox_id, user_id) DO NOTHING: dua task berbeda
 		// boleh mengirim ke user yang sama selama outbox_id-nya berbeda
 		// (fan-out event kuota).
-		claimed, err := w.notifications.Claim(ctx, model.Notification{
+		claimed, err := w.notifications.WithTx(tx).Claim(ctx, model.Notification{
 			OutboxID: job.OutboxID, UserID: userID, Channel: "email",
 			Subject: msg.Subject, Body: msg.Body,
 		})
@@ -142,7 +142,10 @@ func (w *NotificationWorker) HandleSend(ctx context.Context, t *asynq.Task) erro
 			alreadySent = true
 			return nil
 		}
-		return w.mailer.Send(ctx, msg)
+		if err := w.mailer.Send(ctx, msg); err != nil {
+			return err // claim + MarkSent ikut rollback; attempt berikutnya masih bisa kirim
+		}
+		return w.notifications.WithTx(tx).MarkSent(ctx, job.OutboxID, userID)
 	})
 
 	if errors.Is(err, helper.ErrPermanentDelivery) {

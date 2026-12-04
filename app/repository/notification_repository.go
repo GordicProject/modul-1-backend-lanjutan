@@ -15,10 +15,15 @@ type NotificationRepository interface {
 	// Claim mencatat bahwa notifikasi untuk sebuah event akan dikirim.
 	// Mengembalikan false bila event itu sudah pernah tercatat.
 	Claim(ctx context.Context, n model.Notification) (bool, error)
-	// MaxOutboxID mengembalikan outbox_id terbesar yang pernah tercatat
-	// untuk user ini; nol berarti belum ada. Dipakai worker mengabaikan
-	// event yang sudah usang (D.4.4 Opsi B).
+	// MaxOutboxID mengembalikan outbox_id terbesar yang SUDAH TERKIRIM
+	// (sent_at IS NOT NULL) untuk user ini; nol berarti belum ada.
+	// Dipakai worker mengabaikan event yang sudah usang (D.4.4 Opsi B).
+	// Baris yang belum terkirim (claim tercatat, sent_at masih NULL)
+	// tidak ikut dihitung — task retry boleh melampaui claim yang tertinggal.
 	MaxOutboxID(ctx context.Context, userID int) (int64, error)
+	// MarkSent menandai notifikasi sebagai terkirim: set sent_at = now().
+	// Dipanggil setelah mailer.Send sukses, masih di dalam WithTxOnce.
+	MarkSent(ctx context.Context, outboxID int64, userID int) error
 	FindByUser(ctx context.Context, userID, limit int) ([]model.Notification, error)
 	Count(ctx context.Context) (int, error)
 }
@@ -48,8 +53,8 @@ func (r *notificationPostgresRepository) WithTx(tx DBTX) NotificationRepository 
 func (r *notificationPostgresRepository) Claim(ctx context.Context, n model.Notification) (bool, error) {
 	var id int64
 	err := r.db.QueryRow(ctx, `
-		INSERT INTO notifications (outbox_id, user_id, channel, subject, body)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO notifications (outbox_id, user_id, channel, subject, body, sent_at)
+		VALUES ($1, $2, $3, $4, $5, NULL)
 		ON CONFLICT (outbox_id, user_id) DO NOTHING
 		RETURNING id`,
 		n.OutboxID, n.UserID, n.Channel, n.Subject, n.Body).Scan(&id)
@@ -60,6 +65,19 @@ func (r *notificationPostgresRepository) Claim(ctx context.Context, n model.Noti
 		return false, fmt.Errorf("mencatat notifikasi: %w", err)
 	}
 	return true, nil
+}
+
+// MarkSent set sent_at = now() untuk notifikasi yang baru saja terkirim.
+// Hanya dipanggil setelah mailer.Send sukses, masih di dalam WithTxOnce.
+func (r *notificationPostgresRepository) MarkSent(ctx context.Context, outboxID int64, userID int) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE notifications SET sent_at = now()
+		WHERE outbox_id = $1 AND user_id = $2 AND sent_at IS NULL`,
+		outboxID, userID)
+	if err != nil {
+		return fmt.Errorf("menandai notifikasi terkirim: %w", err)
+	}
+	return nil
 }
 
 // FindByUser mengurutkan berdasarkan outbox_id (urutan EVENT), bukan id
@@ -90,10 +108,13 @@ func (r *notificationPostgresRepository) FindByUser(ctx context.Context, userID,
 
 // MaxOutboxID memakai COALESCE supaya tabel kosong (atau user belum pernah
 // menerima notifikasi) mengembalikan 0, bukan NULL yang tak bisa discan.
+// Hanya menghitung baris SUDAH TERKIRIM (sent_at IS NOT NULL) — baris yang
+// sudah di-claim tetapi email-nya belum sukses tidak dianggap "terbaru"
+// sehingga task retry tidak terlanjur dilewati sebagai usang.
 func (r *notificationPostgresRepository) MaxOutboxID(ctx context.Context, userID int) (int64, error) {
 	var id int64
 	err := r.db.QueryRow(ctx,
-		`SELECT COALESCE(MAX(outbox_id), 0) FROM notifications WHERE user_id = $1`,
+		`SELECT COALESCE(MAX(outbox_id), 0) FROM notifications WHERE user_id = $1 AND sent_at IS NOT NULL`,
 		userID).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("mengambil outbox_id terbaru user: %w", err)

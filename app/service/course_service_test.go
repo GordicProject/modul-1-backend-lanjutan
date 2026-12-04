@@ -32,17 +32,6 @@ const (
 	studentB    = 8
 )
 
-// sharedCourses menampung state kelas selama test berjalan.
-var sharedCourses = newFakeCourseRepo(
-	[]model.Course{
-		{ID: courseA, Code: "IF101", Name: "Pemrograman Backend Lanjut", Credits: 3, Quota: 40},
-		{ID: courseB, Code: "IF102", Name: "Basis Data Lanjut", Credits: 3, Quota: 1, EnrolledCount: 1},
-	},
-	map[[2]int]bool{{courseB, studentA}: true},
-	map[int]int{},
-	map[int]int{},
-)
-
 type testEnv struct {
 	app *fiber.App
 	jwt *helper.JWTManager
@@ -53,7 +42,15 @@ type testEnv struct {
 // Setiap test memanggil fungsi ini sendiri sehingga mendapat fake yang baru.
 func newTestEnv(t *testing.T) testEnv {
 	t.Helper()
-	courses := sharedCourses
+	courses := newFakeCourseRepo(
+		[]model.Course{
+			{ID: courseA, Code: "IF101", Name: "Pemrograman Backend Lanjut", Credits: 3, Quota: 40},
+			{ID: courseB, Code: "IF102", Name: "Basis Data Lanjut", Credits: 3, Quota: 1, EnrolledCount: 1},
+		},
+		map[[2]int]bool{{courseB, studentA}: true},
+		map[int]int{},
+		map[int]int{},
+	)
 	courseService := service.NewCourseService(
 		courses,
 		newFakeOutbox(),

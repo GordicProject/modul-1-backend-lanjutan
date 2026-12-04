@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -66,7 +67,7 @@ func TestHandleSend_PermanentFailures(t *testing.T) {
 			err := worker.HandleSend(context.Background(), tt.task)
 			// Asynq memeriksa SkipRetry dengan errors.Is, maka test juga
 			// harus memeriksa dengan cara yang sama.
-			if err != asynq.SkipRetry {
+			if !errors.Is(err, asynq.SkipRetry) {
 				t.Errorf("error = %v, seharusnya membungkus asynq.SkipRetry", err)
 			}
 		})

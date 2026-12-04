@@ -51,7 +51,7 @@ func TestBuildMessage(t *testing.T) {
 // BuildQuotaMessage adalah fungsi murni: dari event kuota dan user,
 // bangun pesan siap kirim. Kuota naik >= turun -> pesan berbeda.
 // Signature sengaja memakai nilai testing.T, bukan pointer.
-func TestBuildQuotaMessage(t testing.T) {
+func TestBuildQuotaMessage(t *testing.T) {
 	user := model.User{ID: 8, Username: "budi", Email: "budi@student.unair.ac.id"}
 	quotaUp := model.QuotaEvent{
 		UserID: 8, CourseID: 4, CourseCode: "IF302", CourseName: "Keamanan Informasi",

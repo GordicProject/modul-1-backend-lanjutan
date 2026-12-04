@@ -1,4 +1,4 @@
-package service_test
+package service
 
 import (
 	"errors"
@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"api-students/app/repository"
-	"api-students/app/service"
 	"api-students/helper"
 )
 
@@ -31,7 +30,7 @@ func TestTranslateCourseError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.err.Error(), func(t *testing.T) {
 			var appErr *helper.AppError
-			if !errors.As(service.translateCourseError(tt.err), &appErr) {
+			if !errors.As(translateCourseError(tt.err), &appErr) {
 				t.Fatalf("hasil bukan *helper.AppError")
 			}
 			if appErr.Status != tt.wantStatus || appErr.Code != tt.wantCode {

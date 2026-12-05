@@ -1,0 +1,113 @@
+# Seluruh sistem dalam satu perintah: docker compose up -d --build
+#
+# Nilai secret (DB_PASSWORD, JWT_SECRET) dibaca dari file .env di folder
+# yang sama — file .env yang sudah dipakai sejak Modul 3. Compose hanya
+# mengambil variabel yang disebut di file ini dengan sintaks ${...}.
+#
+# Seed akun loadtest (mhs01..mhs50, sup01..sup04, admin) berada di
+# migrations/docker/ — folder Docker-only yang TIDAK ikut di-commit,
+# karena password seragam tidak boleh ada di repo (lihat isi foldernya).
+
+# Konfigurasi bersama untuk api dan worker: image yang sama, environment
+# yang sama. Hanya flag -role yang berbeda.
+x-app: &app
+  build: .
+  image: api-students:local
+  restart: unless-stopped
+  environment:
+    APP_PORT: "8081"
+    LOG_LEVEL: info
+    DB_HOST: postgres            # nama service, bukan localhost
+    DB_PORT: "5432"
+    DB_USER: postgres
+    DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD wajib diisi di .env}
+    DB_NAME: praktikum_backend
+    DB_SSLMODE: disable
+    DB_MAX_CONNS: "10"
+    JWT_SECRET: ${JWT_SECRET:?JWT_SECRET wajib diisi di .env}
+    JWT_ISSUER: praktikum-backend
+    JWT_ACCESS_TTL_MINUTES: "15"
+    JWT_REFRESH_TTL_DAYS: "7"
+    ALLOWED_ORIGINS: http://localhost:5173
+    REDIS_ADDR: redis:6379
+    MAILER_DELAY_MS: "1500"
+    SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  api:
+    <<: *app
+    command: ["-role=api"]
+    ports:
+      # host:container. Port 8081 di komputer Anda diteruskan ke port 8081
+      # di dalam container (sama dengan bawaan .env lokal; sesuaikan bila
+      # bentrok).
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8081/api/v1/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    <<: *app
+    command: ["-role=worker"]
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD wajib diisi di .env}
+      POSTGRES_DB: praktikum_backend
+    ports:
+      # 5434 host: akses langsung dari mesin host ke PostgreSQL container —
+      # dipakai HANYA oleh integration test (TEST_DATABASE_URL di .env.test).
+      # Database praktikum_backend_test dibuat sekali lewat:
+      #   docker compose exec -T postgres createdb -U postgres praktikum_backend_test
+      - "5434:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Seluruh file .sql di folder ini dijalankan berurutan menurut nama,
+      # HANYA saat volume pgdata masih kosong (pertama kali dijalankan).
+      # migrations/ = skema resmi (di-commit); migrations/docker/ = seed
+      # akun loadtest (Docker-only, tidak di-commit). initdb tidak
+      # menjalankan file di subfolder, jadi seed di-mount eksplisit di
+      # root (nomor 011 menjadwalkan ia setelah skema 010).
+      # reset.sql ikut dieksekusi initdb tanpa efek (tabel masih kosong);
+      # untuk pemakaian manualnya lihat komentar di file-nya.
+      # Mount induk sengaja TIDAK :ro — runc butuh membuat mountpoint
+      # untuk file seed di dalam folder tersebut, dan gagal jika folder
+      # hanya-baca (lihat komentar Dockerfile bila ingin tahu lebih).
+      - ./migrations:/docker-entrypoint-initdb.d
+      - ./migrations/docker/011_seed_mhs.sql:/docker-entrypoint-initdb.d/011_seed_mhs.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d praktikum_backend"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    # appendonly yes: setiap perubahan dicatat ke disk, sehingga task di
+    # queue tidak hilang bila container redis dijalankan ulang (Modul 11, A.6).
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+# Volume menyimpan data di luar container. Container boleh dihapus dan
+# dibuat ulang; datanya tetap ada sampai volume-nya sendiri dihapus.
+volumes:
+  pgdata:
+  redisdata:

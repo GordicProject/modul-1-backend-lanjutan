@@ -1,4 +1,27 @@
-# Cara Menjalankan — API Praktikum Backend Lanjut (Modul 11)
+# Cara Menjalankan — API Praktikum Backend Lanjut (Modul 11–12)
+
+## Cara 1 — Docker (komplit, modul 12)
+
+Seluruh sistem (PostgreSQL, Redis, API, worker) dalam satu perintah:
+
+```bash
+# sekali: salin .env.example menjadi .env, isi DB_PASSWORD & JWT_SECRET
+docker compose up -d --build
+curl http://localhost:8081/api/v1/health
+```
+
+- Seed akun loadtest (mhs01..mhs50 dkk.) berasal dari
+  `migrations/docker/011_seed_mhs.sql`, dijalankan otomatis **hanya saat
+  volume pgdata masih kosong**. Akun & password: lihat komentar file itu.
+- Mengisi ulang state swap (setara swap_reset.sql): `docker compose down -v`
+  lalu `docker compose up -d` — seed dieksekusi ulang.
+- Reset hanya enrollments mhs (setara reset.sql) tanpa membuang data lain:
+  `docker compose exec -T postgres psql -U postgres -d praktikum_backend -c "DELETE FROM enrollments WHERE user_id IN (SELECT id FROM users WHERE username LIKE 'mhs%'); UPDATE courses c SET enrolled_count=(SELECT COUNT(*) FROM enrollments e WHERE e.course_id=c.id);"`
+
+> Peringatan: `down -v` menghapus SELURUH isi database & queue (volume
+> terhapus). Gunakan hanya bila memang ingin mulai dari kosong.
+
+## Cara 2 — Lokal tanpa Docker
 
 ## Prasyarat
 

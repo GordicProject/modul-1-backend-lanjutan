@@ -6,3 +6,6 @@ coverage.out
 evidence/
 Laporan_Modul_6.docx
 server.log
+
+# seed akun loadtest (Docker-only; salin dari migrations/docker/ bila perlu)
+migrations/011_seed_mhs.sql

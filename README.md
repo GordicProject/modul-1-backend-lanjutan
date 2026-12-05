@@ -12,7 +12,7 @@ notifikasi email) di atas modul-modul sebelumnya:
 |---|---|
 | 11.1 Outbox + Relay + Worker Asynq (notifikasi email) | ✅ Diimplementasikan |
 | D.2 Notifikasi perubahan kuota (fan-out 1 task/user) | ✅ Diimplementasikan |
-| D.3 Uji C.1–C.7 + percobaan pembanding | PENDING (template di `bukti/`) |
+| D.3 Uji C.1–C.7 + percobaan pembanding | ✅ Selesai (semua LOLOS, 2026-12-04; bukti di mesin lokal `bukti/`) |
 | D.4 Analisis singkat (2 skenario hilang, restart Redis, WithTxOnce vs WithTx, urutan email) | ✅ Di `11.md` |
 
 ### Fitur dari Modul Sebelumnya
@@ -39,8 +39,9 @@ notifikasi email) di atas modul-modul sebelumnya:
   `MarkPublished` (bug #7 fix).
 - **Worker Asynq**: ambil task dari queue `notifications`, kirim
   email via `Mailer` (implementasi: `LogMailer` ke `logs/mail.log`).
-  Claim di `notifications` tabel pakai `ON CONFLICT (outbox_id,
-  user_id) DO NOTHING` di dalam `WithTxOnce` bersama `mailer.Send`
+  Claim di `notifications` tabel menolak duplikat lewat constraint
+  `UNIQUE(outbox_id, user_id)` (violasi 23505 diterjemahkan menjadi
+  `false`), di dalam `WithTxOnce` bersama `mailer.Send`
   (bug #9 fix: claim & kirim atomik).
 - **Retry & backoff** Asynq: 5 retry, delay `(n+1)*2` detik
   (2, 4, 6, 8, 10). Permanent failure (`asynq.SkipRetry`) langsung

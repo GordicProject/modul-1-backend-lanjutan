@@ -128,9 +128,11 @@ func (w *NotificationWorker) HandleSend(ctx context.Context, t *asynq.Task) erro
 		// Claim dan pengiriman dalam SATU transaction:
 		// - kirim gagal  -> claim ikut batal -> attempt berikutnya masih bisa kirim
 		// - kirim sukses -> claim di-commit  -> attempt berikutnya tidak kirim lagi
-		// ON CONFLICT (outbox_id, user_id) DO NOTHING: dua task berbeda
-		// boleh mengirim ke user yang sama selama outbox_id-nya berbeda
-		// (fan-out event kuota).
+		// Unique constraint (outbox_id, user_id) mencegah dua task berbeda
+		// mengirim ke user yang sama untuk outbox_id yang sama (fan-out
+		// event kuota: satu task per user). Bila Claim mengembalikan
+		// (false, nil) berarti pasangan ini sudah pernah tercatat — tidak
+		// ada email kedua yang dikirim.
 		claimed, err := w.notifications.WithTx(tx).Claim(ctx, model.Notification{
 			OutboxID: job.OutboxID, UserID: userID, Channel: "email",
 			Subject: msg.Subject, Body: msg.Body,

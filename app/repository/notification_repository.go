@@ -38,9 +38,9 @@ func (r *notificationPostgresRepository) WithTx(tx DBTX) NotificationRepository 
 	return &notificationPostgresRepository{db: tx}
 }
 
-// Claim memakai ON CONFLICT (outbox_id, user_id) DO NOTHING — idempotency
-// key adalah PASANGAN (outbox_id, user_id), bukan outbox_id tunggal.
-// Maksudnya:
+// Claim mencatat bahwa notifikasi untuk sebuah event akan dikirim.
+// Idempotency key adalah PASANGAN (outbox_id, user_id), bukan outbox_id
+// tunggal — Maksudnya:
 //   - event KRS (per mahasiswa): satu task -> satu pasangan -> klaim satu kali
 //   - event kuota (fan-out): satu baris outbox per mahasiswa -> satu task
 //     per pasangan -> klaim satu kali untuk PASANGAN itu, tidak untuk
@@ -50,15 +50,24 @@ func (r *notificationPostgresRepository) WithTx(tx DBTX) NotificationRepository 
 // baris dengan pasangan (outbox_id, user_id) yang sama tetapi belum commit,
 // pernyataan ini MENUNGGU sampai worker itu selesai — lalu melewatinya bila
 // commit, atau melanjutkan bila rollback.
+//
+// Tanpa ON CONFLICT DO NOTHING, INSERT yang bertemu unique constraint
+// notifications_outbox_user_unique (migration 009) mengembalikan error
+// PostgreSQL 23505. Di sini error itu diterjemahkan menjadi (false, nil):
+// pasangan ini sudah pernah dicatat, jadi worker tidak mengirim email lagi
+// dan mengembalikan nil (Asynq menandai completed). Inilah mekanisme
+// idempotensi di sisi consumer — Asynq hanya menjamin at-least-once.
 func (r *notificationPostgresRepository) Claim(ctx context.Context, n model.Notification) (bool, error) {
 	var id int64
 	err := r.db.QueryRow(ctx, `
 		INSERT INTO notifications (outbox_id, user_id, channel, subject, body, sent_at)
 		VALUES ($1, $2, $3, $4, $5, NULL)
-		ON CONFLICT (outbox_id, user_id) DO NOTHING
 		RETURNING id`,
 		n.OutboxID, n.UserID, n.Channel, n.Subject, n.Body).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if pgErrorCode(err) == codeUniqueViolation {
 		return false, nil
 	}
 	if err != nil {

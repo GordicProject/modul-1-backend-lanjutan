@@ -26,6 +26,24 @@ func NewStudentService(repo repository.StudentRepository) *StudentService {
 	return &StudentService{repo: repo}
 }
 
+// List godoc
+//
+// @Summary Daftar student (pagination offset)
+// @Description Filter search, is_active, grade_min, grade_max; urut sort (id|nim|name|grade) asc|desc; limit maksimal 100.
+// @Tags students
+// @Produce json
+// @Param page query int false "Nomor halaman (default 1)"
+// @Param limit query int false "Banyak baris per halaman, maks 100 (default 10)"
+// @Param search query string false "Cari NIM/nama"
+// @Param sort query string false "Field urut: id, nim, name, grade (default id)"
+// @Param order query string false "Arah urut: asc atau desc (default asc)"
+// @Param is_active query bool false "Filter status aktif"
+// @Param grade_min query number false "Filter nilai minimum"
+// @Param grade_max query number false "Filter nilai maksimum"
+// @Success 200 {object} model.WebResponse
+// @Failure 401 {object} model.ErrorResponse
+// @Security BearerAuth
+// @Router /students [get]
 func (s *StudentService) List(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -43,12 +61,22 @@ func (s *StudentService) List(c *fiber.Ctx) error {
 	})
 }
 
-// ListCursor: GET /students/cursor — daftar student dengan keyset
-// pagination + content negotiation JSON/CSV.
+// ListCursor godoc
 //
-// Baris limit+1 yang berlebih dipotong di sini; meta next_cursor
-// hanya diisi bila masih ada halaman berikutnya. Format CSV tidak
-// membawa meta (cursor tersirat di baris terakhir).
+// @Summary Daftar student (pagination cursor + CSV)
+// @Description Keyset pagination. Content negotiation: Accept text/csv menjawab CSV tanpa meta; selain itu JSON dengan meta cursor.
+// @Tags students
+// @Accept json
+// @Produce json
+// @Param limit query int false "Banyak baris, maks 100 (default 20)"
+// @Param cursor query string false "Kursor dari meta.next_cursor halaman sebelumnya"
+// @Param search query string false "Cari NIM/nama"
+// @Param is_active query bool false "Filter status aktif"
+// @Success 200 {object} model.WebResponse
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 400 {object} model.ErrorResponse "cursor/limit/is_active tidak valid"
+// @Security BearerAuth
+// @Router /students/cursor [get]
 func (s *StudentService) ListCursor(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -85,6 +113,18 @@ func (s *StudentService) ListCursor(c *fiber.Ctx) error {
 	return helper.SuccessCursor(c, "daftar student berhasil diambil", rows, meta)
 }
 
+// Get godoc
+//
+// @Summary Detail satu student
+// @Tags students
+// @Produce json
+// @Param id path int true "ID student"
+// @Success 200 {object} model.WebResponse{data=model.Student}
+// @Failure 400 {object} model.ErrorResponse "ID bukan angka positif"
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 404 {object} model.ErrorResponse "Student tidak ditemukan"
+// @Security BearerAuth
+// @Router /students/{id} [get]
 func (s *StudentService) Get(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -100,6 +140,21 @@ func (s *StudentService) Get(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "student ditemukan", st)
 }
 
+// Create godoc
+//
+// @Summary Membuat student baru
+// @Tags students
+// @Accept json
+// @Produce json
+// @Param body body model.CreateStudentRequest true "Data student"
+// @Success 201 {object} model.WebResponse{data=model.Student}
+// @Header 201 {string} Location "URL student yang baru dibuat"
+// @Failure 400 {object} model.ErrorResponse "Body bukan JSON yang valid"
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 409 {object} model.ErrorResponse "NIM sudah terdaftar"
+// @Failure 422 {object} model.ErrorResponse "Validasi gagal; detail per field ada di fields"
+// @Security BearerAuth
+// @Router /students [post]
 func (s *StudentService) Create(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -135,6 +190,22 @@ func (s *StudentService) Create(c *fiber.Ctx) error {
 		"/api/v1/students/"+strconv.Itoa(created.ID))
 }
 
+// Replace godoc
+//
+// @Summary Mengganti seluruh data student
+// @Tags students
+// @Accept json
+// @Produce json
+// @Param id path int true "ID student"
+// @Param body body model.ReplaceStudentRequest true "Data lengkap (NIM dan name wajib)"
+// @Success 200 {object} model.WebResponse{data=model.Student}
+// @Failure 400 {object} model.ErrorResponse
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 404 {object} model.ErrorResponse "Student tidak ditemukan"
+// @Failure 409 {object} model.ErrorResponse "NIM dipakai student lain"
+// @Failure 422 {object} model.ErrorResponse
+// @Security BearerAuth
+// @Router /students/{id} [put]
 func (s *StudentService) Replace(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -166,6 +237,23 @@ func (s *StudentService) Replace(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "student berhasil diganti seluruhnya", updated)
 }
 
+// Patch godoc
+//
+// @Summary Mengubah sebagian field student
+// @Description Field yang tidak dikirim tidak diubah; body tanpa satu pun field yang dikenal ditolak 400.
+// @Tags students
+// @Accept json
+// @Produce json
+// @Param id path int true "ID student"
+// @Param body body model.PatchStudentRequest true "Field yang diubah (minimal satu)"
+// @Success 200 {object} model.WebResponse{data=model.Student}
+// @Failure 400 {object} model.ErrorResponse "Body tidak valid atau tidak ada field yang diubah"
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 404 {object} model.ErrorResponse
+// @Failure 409 {object} model.ErrorResponse "NIM dipakai student lain"
+// @Failure 422 {object} model.ErrorResponse
+// @Security BearerAuth
+// @Router /students/{id} [patch]
 func (s *StudentService) Patch(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -201,6 +289,18 @@ func (s *StudentService) Patch(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "student berhasil diperbarui sebagian", result)
 }
 
+// Delete godoc
+//
+// @Summary Menghapus student
+// @Tags students
+// @Produce json
+// @Param id path int true "ID student"
+// @Success 204 "Berhasil dihapus; tanpa body"
+// @Failure 400 {object} model.ErrorResponse "ID bukan angka positif"
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 404 {object} model.ErrorResponse "Student tidak ditemukan"
+// @Security BearerAuth
+// @Router /students/{id} [delete]
 func (s *StudentService) Delete(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()

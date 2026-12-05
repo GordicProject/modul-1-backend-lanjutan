@@ -196,9 +196,18 @@ func (s *AuthService) Refresh(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "token berhasil diperbarui", pair)
 }
 
-// Logout: tandai refresh token dicabut. Kegagalan mencabut TIDAK
-// dilaporkan: dari sudut pandang pemakai, logout harus selalu sukses
-// (ia tidak bisa memaksa server terus menyimpan token).
+// Logout godoc
+//
+// @Summary Cabut refresh token (logout)
+// @Description Kegagalan mencabut token tidak dilaporkan: logout selalu sukses.
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param body body model.RefreshRequest false "Refresh token (boleh kosong)"
+// @Success 200 {object} model.WebResponse
+// @Failure 400 {object} model.ErrorResponse "Body bukan JSON yang valid"
+// @Security BearerAuth
+// @Router /auth/logout [post]
 func (s *AuthService) Logout(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -213,12 +222,21 @@ func (s *AuthService) Logout(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "logout berhasil", nil)
 }
 
-// ChangePassword: POST /auth/change-password.
-// Alur: verifikasi old password terhadap hash di DB → validasi
-// new password → tulis hash baru → cabut SEMUA refresh token
-// aktif milik user ini (RevokeAllForUser). Dengan begitu, setiap
-// sesi lain yang masih memegang refresh token lama kehilangan akses
-// — pengguna dipaksa login ulang di semua device.
+// ChangePassword godoc
+//
+// @Summary Ganti password
+// @Description Alur: verifikasi password lama, simpan hash baru, cabut SEMUA refresh token aktif — sesi lain kehilangan akses dan harus login ulang.
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param body body model.ChangePasswordRequest true "Password lama dan baru"
+// @Success 200 {object} model.WebResponse
+// @Failure 401 {object} model.ErrorResponse "Belum terautentikasi / user tidak ditemukan"
+// @Failure 400 {object} model.ErrorResponse "Body bukan JSON yang valid"
+// @Failure 403 {object} model.ErrorResponse "Password lama tidak cocok"
+// @Failure 422 {object} model.ErrorResponse
+// @Security BearerAuth
+// @Router /auth/change-password [post]
 func (s *AuthService) ChangePassword(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -272,9 +290,16 @@ func (s *AuthService) ChangePassword(c *fiber.Ctx) error {
 		"password berhasil diubah; silakan login ulang di semua perangkat", nil)
 }
 
-// Me: profil pemakai berdasarkan access token (middleware.RequireAuth
-// sudah mengisi Locals). Handler wajib memakai helper.CurrentUser dan
-// 401 bila ok=false.
+// Me godoc
+//
+// @Summary Profil pemakai yang sedang login
+// @Description Password tidak pernah muncul di response (tag json:"-" di model).
+// @Tags auth
+// @Produce json
+// @Success 200 {object} model.WebResponse{data=model.User}
+// @Failure 401 {object} model.ErrorResponse "Belum terautentikasi / user tidak ditemukan"
+// @Security BearerAuth
+// @Router /auth/me [get]
 func (s *AuthService) Me(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()

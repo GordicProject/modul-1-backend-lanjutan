@@ -32,9 +32,17 @@ func NewAdminService(users repository.UserRepository) *AdminService {
 	return &AdminService{users: users}
 }
 
-// ListUsers: GET /admin/users — kembalikan seluruh user.
-// Password tidak keluar karena model.User menandai field itu
-// dengan json:"-"; di sini kita hanya mengembalikan slice.
+// ListUsers godoc
+//
+// @Summary Daftar seluruh user (admin)
+// @Description Password tidak pernah keluar (tag json:"-" di model). Membutuhkan role admin.
+// @Tags admin
+// @Produce json
+// @Success 200 {object} model.WebResponse
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 403 {object} model.ErrorResponse "Role bukan admin"
+// @Security BearerAuth
+// @Router /admin/users [get]
 func (s *AdminService) ListUsers(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -47,8 +55,23 @@ func (s *AdminService) ListUsers(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "daftar user berhasil diambil", users)
 }
 
-// ListUsersCursor: GET /admin/users/cursor — daftar user dengan
-// keyset pagination + content negotiation JSON/CSV.
+// ListUsersCursor godoc
+//
+// @Summary Daftar user (pagination cursor + CSV, admin)
+// @Description Content negotiation: Accept text/csv menjawab CSV tanpa meta; selain itu JSON dengan meta cursor. Membutuhkan role admin.
+// @Tags admin
+// @Accept json
+// @Produce json
+// @Param limit query int false "Banyak baris, maks 100 (default 20)"
+// @Param cursor query string false "Kursor dari meta.next_cursor halaman sebelumnya"
+// @Param search query string false "Cari username/email"
+// @Param is_active query bool false "Filter status aktif"
+// @Success 200 {object} model.WebResponse
+// @Failure 400 {object} model.ErrorResponse "Format tidak didukung atau parameter tidak valid"
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 403 {object} model.ErrorResponse "Role bukan admin"
+// @Security BearerAuth
+// @Router /admin/users/cursor [get]
 func (s *AdminService) ListUsersCursor(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -90,10 +113,23 @@ func (s *AdminService) ListUsersCursor(c *fiber.Ctx) error {
 	return helper.SuccessCursor(c, "daftar user berhasil diambil", rows, meta)
 }
 
-// UpdateRole: PUT /admin/users/:id/role — ubah role satu user.
-// Aturan: role harus 'user' atau 'admin'; admin TIDAK boleh
-// mengubah role dirinya sendiri (mencegah admin menurunkan
-// dirinya sendiri ke user sehingga kehilangan akses).
+// UpdateRole godoc
+//
+// @Summary Mengubah role user (admin)
+// @Description Role hanya boleh "user" atau "admin"; admin tidak dapat mengubah role akunnya sendiri. Membutuhkan role admin.
+// @Tags admin
+// @Accept json
+// @Produce json
+// @Param id path int true "ID user"
+// @Param body body model.UpdateRoleRequest true "Role baru"
+// @Success 200 {object} model.WebResponse{data=model.User}
+// @Failure 400 {object} model.ErrorResponse "Role bukan user/admin, atau body tidak valid"
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 403 {object} model.ErrorResponse "Role bukan admin"
+// @Failure 404 {object} model.ErrorResponse "User tidak ditemukan"
+// @Failure 409 {object} model.ErrorResponse "Target adalah akun sendiri"
+// @Security BearerAuth
+// @Router /admin/users/{id}/role [put]
 func (s *AdminService) UpdateRole(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -132,8 +168,23 @@ func (s *AdminService) UpdateRole(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "role berhasil diubah", updated)
 }
 
-// SetActive: PUT /admin/users/:id/active — salin/aktifkan user.
-// Aturan sama dengan UpdateRole: tidak boleh untuk akun sendiri.
+// SetActive godoc
+//
+// @Summary Aktifkan/nonaktifkan user (admin)
+// @Description Admin tidak dapat menonaktifkan akunnya sendiri. Membutuhkan role admin.
+// @Tags admin
+// @Accept json
+// @Produce json
+// @Param id path int true "ID user"
+// @Param body body model.SetActiveRequest true "Status aktif baru"
+// @Success 200 {object} model.WebResponse{data=model.User}
+// @Failure 400 {object} model.ErrorResponse "Field isActive wajib diisi"
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 403 {object} model.ErrorResponse "Role bukan admin"
+// @Failure 404 {object} model.ErrorResponse "User tidak ditemukan"
+// @Failure 409 {object} model.ErrorResponse "Target adalah akun sendiri"
+// @Security BearerAuth
+// @Router /admin/users/{id}/active [put]
 func (s *AdminService) SetActive(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()

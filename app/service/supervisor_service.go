@@ -24,7 +24,20 @@ func NewSupervisorService(supervisors repository.SupervisorRepository, tx *repos
 	return &SupervisorService{supervisors: supervisors, tx: tx}
 }
 
-// ---------- GET /supervisors/:id ----------
+// Get godoc
+//
+// @Summary Detail supervisor beserta mahasiswanya (admin)
+// @Description Membutuhkan role admin.
+// @Tags supervisors
+// @Produce json
+// @Param id path int true "ID supervisor"
+// @Success 200 {object} model.WebResponse
+// @Failure 400 {object} model.ErrorResponse "ID bukan angka positif"
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 403 {object} model.ErrorResponse "Role bukan admin"
+// @Failure 404 {object} model.ErrorResponse "Supervisor tidak ditemukan"
+// @Security BearerAuth
+// @Router /supervisors/{id} [get]
 func (s *SupervisorService) Get(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -47,14 +60,24 @@ func (s *SupervisorService) Get(c *fiber.Ctx) error {
 	})
 }
 
-// ---------- POST /supervisors/:id/assign ----------
+// Assign godoc
 //
-// Urutan langkah:
-//  1. LockSupervisor — kunci baris; request serentak ke pembimbing yang
-//     sama antre di sini.
-//  2. FindByID       — baca angka terkini (jaring pengaman: baris ada).
-//  3. IncrementSupervised — UPDATE bersyarat atomik (masih ada slot?).
-//  4. InsertSupervision   — UNIQUE(supervisor_id,user_id) cegah ganda.
+// @Summary Menunjuk mahasiswa ke supervisor (admin)
+// @Description Mengambil satu slot dengan UPDATE bersyarat atomik. Membutuhkan role admin.
+// @Tags supervisors
+// @Accept json
+// @Produce json
+// @Param id path int true "ID supervisor"
+// @Param body body model.AssignRequest true "Mahasiswa yang ditunjuk"
+// @Success 200 {object} model.WebResponse{data=model.Supervisor}
+// @Failure 400 {object} model.ErrorResponse
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 403 {object} model.ErrorResponse "Role bukan admin"
+// @Failure 404 {object} model.ErrorResponse "Supervisor tidak ditemukan"
+// @Failure 409 {object} model.ErrorResponse "SUPERVISOR_FULL atau ALREADY_SUPERVISED"
+// @Failure 422 {object} model.ErrorResponse
+// @Security BearerAuth
+// @Router /supervisors/{id}/assign [post]
 func (s *SupervisorService) Assign(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -108,6 +131,23 @@ func (s *SupervisorService) Assign(c *fiber.Ctx) error {
 //  3. Catat relasi baru + hapus relasi lama + kurangi counter lama.
 //  4. UNIQUE(supervisor_id,user_id) di tujuan membuat mahasiswa yang
 //     sudah ada di tujuan gagal dengan ALREADY_SUPERVISED.
+//
+// Switch godoc
+//
+// @Summary Pindahkan mahasiswa antar supervisor (admin)
+// @Description Keluar dari supervisor lama dan masuk ke yang baru sebagai satu tindakan. Bila supervisor tujuan penuh, mahasiswa tetap di yang lama. Membutuhkan role admin.
+// @Tags supervisors
+// @Accept json
+// @Produce json
+// @Param body body model.SwitchRequest true "Supervisor asal, tujuan, dan mahasiswa"
+// @Success 200 {object} model.WebResponse{data=model.Supervisor}
+// @Failure 400 {object} model.ErrorResponse "Body bukan JSON yang valid"
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 403 {object} model.ErrorResponse "Role bukan admin"
+// @Failure 409 {object} model.ErrorResponse "SUPERVISOR_FULL, NOT_SUPERVISED, atau ALREADY_SUPERVISED"
+// @Failure 422 {object} model.ErrorResponse "Validasi gagal; to_supervisor_id tidak boleh sama dengan from_supervisor_id"
+// @Security BearerAuth
+// @Router /supervisors/switch [post]
 func (s *SupervisorService) Switch(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()
@@ -164,9 +204,24 @@ func (s *SupervisorService) Switch(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "berhasil pindah pembimbing", joined)
 }
 
-// ---------- PATCH /supervisors/:id ----------
+// UpdateQuota godoc
 //
-// Satu UPDATE dengan optimistic locking (version). Tidak perlu WithTx.
+// @Summary Mengubah kuota supervisor (admin)
+// @Description Optimistic locking: kirim version yang terakhir dilihat. Membutuhkan role admin.
+// @Tags supervisors
+// @Accept json
+// @Produce json
+// @Param id path int true "ID supervisor"
+// @Param body body model.UpdateSupervisorQuotaRequest true "Kuota baru dan version"
+// @Success 200 {object} model.WebResponse{data=model.Supervisor}
+// @Failure 400 {object} model.ErrorResponse
+// @Failure 401 {object} model.ErrorResponse
+// @Failure 403 {object} model.ErrorResponse "Role bukan admin"
+// @Failure 404 {object} model.ErrorResponse "Supervisor tidak ditemukan"
+// @Failure 409 {object} model.ErrorResponse "VERSION_CONFLICT atau QUOTA_BELOW_SUPERVISED"
+// @Failure 422 {object} model.ErrorResponse
+// @Security BearerAuth
+// @Router /supervisors/{id} [patch]
 func (s *SupervisorService) UpdateQuota(c *fiber.Ctx) error {
 	ctx, cancel := helper.RequestContext(c)
 	defer cancel()

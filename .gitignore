@@ -1,0 +1,10 @@
+*.exe
+.env
+.env.test
+logs/
+coverage.out
+evidence/
+server.log
+
+# seed akun loadtest (Docker-only; salin dari migrations/docker/ bila perlu)
+migrations/011_seed_mhs.sql

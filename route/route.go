@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/swagger"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"api-students/app/service"
@@ -27,10 +28,20 @@ type Dependencies struct {
 	CourseService       *service.CourseService
 	SupervisorService   *service.SupervisorService
 	NotificationService *service.NotificationService
+
+	// EnableSwagger menyalakan Swagger UI di /swagger. Di production
+	// sebaiknya dimatikan: dokumentasi lengkap adalah peta gratis bagi
+	// penyerang.
+	EnableSwagger bool
 }
 
 // Register memetakan URL ke method pada service.
 func Register(app *fiber.App, deps Dependencies) {
+	if deps.EnableSwagger {
+		// Swagger UI: http://localhost:<port>/swagger/index.html
+		app.Get("/swagger/*", swagger.HandlerDefault)
+	}
+
 	// Global rate limiter: 100 request/menit per IP untuk SELURUH
 	// endpoint. Dipasang sebelum route agar mencakup semua path.
 	// Ini jaring pengaman terakhir — limit spesifik per-endpoint
